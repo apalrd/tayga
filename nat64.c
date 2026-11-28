@@ -1192,7 +1192,7 @@ static void xlate_6to4_icmp_error(struct pkt *p)
 			static const int32_t new_ptr_tbl[] = {0,1,-1,-1,2,2,9,8};
 			int32_t old_ptr = ntohl(p->icmp->word);
 			int32_t new_ptr;
-			if(old_ptr > 39) {
+			if(old_ptr < 0 || old_ptr > 39) {
 				log_pkt6(LOG_OPT_DROP,p,"Parameter Problem Invalid Pointer");
 				return;
 			} else if(old_ptr > 23) {
