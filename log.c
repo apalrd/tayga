@@ -193,7 +193,7 @@ int journal_printv_with_location(
         int priority, const char *file, const char *line, const char *func,
         const char *format, va_list ap)
 {
-    char pri[11] = "PRIORITY=0\n";
+    char pri[12] = "PRIORITY=0\n";
     char msg[8 + MESSAGE_SIZE] = "MESSAGE=";
     struct iovec iov[10];
     size_t iovlen = 10;
