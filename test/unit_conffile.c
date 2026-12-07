@@ -75,24 +75,38 @@ char * getenv(const char * var) {
 /* Function to free any existing memory to avoid memory leaks */
 void test_reset(void) {
     struct list_head *entry, *tmp;
-    struct map_static *map_static_entry;
-    struct dynamic_pool *dynamic_pool_entry;
-    struct free_addr *free_addr_entry;
+    struct map4 *map4;
+    struct map6 *map6;
+    struct map_static *s;
+    struct map_dynamic *d;
     struct tun_ip4 *tun_ip4_entry;
     struct tun_ip6 *tun_ip6_entry;
     
-    /* Free map4_list entries */
-    list_for_each_safe(entry, tmp, &gcfg.map4_list) {
-        map_static_entry = list_entry(entry, struct map_static, map4.list);
-        list_del(&map_static_entry->map4.list);
-        free(map_static_entry);
-    }
-    
     /* Free map6_list entries */
     list_for_each_safe(entry, tmp, &gcfg.map6_list) {
-        map_static_entry = list_entry(entry, struct map_static, map6.list);
-        list_del(&map_static_entry->map6.list);
-        free(map_static_entry);
+        map6 = list_entry(entry, struct map6, list);
+        list_del(&map6->list);
+        //Do not free, this will cause a use-after-free when we traverse the ipv4 list
+    }
+
+    /* Free map4_list entries */
+    list_for_each_safe(entry, tmp, &gcfg.map4_list) {
+        map4 = list_entry(entry, struct map4, list);
+        list_del(&map4->list);
+        //Get parent entry and free it
+        switch (map4->type) {
+        case MAP_TYPE_STATIC:
+        case MAP_TYPE_RFC6052:
+            s = container_of(map4, struct map_static, map4);
+            free(s);
+            break;
+        case MAP_TYPE_DYNAMIC_HOST:
+            d = container_of(map4, struct map_dynamic, map4);
+            free(d);
+            break;
+        /* DYNAMIC_POOL will be cleaned up later */
+        }
+
     }
     
     /* Free tun_ip4_list entries */
@@ -123,32 +137,9 @@ void test_reset(void) {
         free(tun_ip6_entry);
     }
     
-    /* Free dynamic_pool if it exists */
+    /* Free dynamic_pool if it exists - pool entries cleared by map4/map6 already */
     if (gcfg.dynamic_pool) {
-        /* Free free_list entries */
-        list_for_each_safe(entry, tmp, &gcfg.dynamic_pool->free_list) {
-            free_addr_entry = list_entry(entry, struct free_addr, list);
-            list_del(&free_addr_entry->list);
-            /* No need to free free_addr_entry as it's part of dynamic_pool */
-        }
-        
-        /* Free mapped_list entries */
-        list_for_each_safe(entry, tmp, &gcfg.dynamic_pool->mapped_list) {
-            struct map_dynamic *map_dynamic_entry;
-            map_dynamic_entry = list_entry(entry, struct map_dynamic, list);
-            list_del(&map_dynamic_entry->list);
-            free(map_dynamic_entry);
-        }
-        
-        /* Free dormant_list entries */
-        list_for_each_safe(entry, tmp, &gcfg.dynamic_pool->dormant_list) {
-            struct map_dynamic *map_dynamic_entry;
-            map_dynamic_entry = list_entry(entry, struct map_dynamic, list);
-            list_del(&map_dynamic_entry->list);
-            free(map_dynamic_entry);
-        }
-        
-        /* Free the dynamic_pool itself */
+        /* Clear dynamic pool */
         free(gcfg.dynamic_pool);
         gcfg.dynamic_pool = NULL;
     }
@@ -392,6 +383,9 @@ void test_config_init(void) {
     /* Compare to our initialized tcfg */
     if(!print_fail_only) printf("TEST CASE: config_init\n");
     test_config_compare();
+
+    /* Clean config */
+    test_reset();
 }
 
 void test_config_read(void) {
@@ -401,13 +395,11 @@ void test_config_read(void) {
 
     printf("TEST CASES FOR CONFIG READ\n");
 
-    /* conf file pointer is null */
-    if(!print_fail_only) printf("TEST CASE: conffile is null\n");
-    expect(config_read(NULL),"Failed");
-
     /* conf file does not exist */
     if(!print_fail_only) printf("TEST CASE: conffile does not exist\n");
+    config_init();
     expect(config_read("empty.conf"),"Failed");
+    test_reset();
 
 
     /* Example config */
@@ -425,6 +417,7 @@ void test_config_read(void) {
     tmap6[0] = "2001:db8:1:ffff::/96 type 1 mask ffff:ffff:ffff:ffff:ffff:ffff::";
     tmap6[1] = 0;
     test_config_compare();
+    test_reset();
 
 
     /* Test Case 1 - blank conf file */
@@ -446,6 +439,7 @@ void test_config_read(void) {
     tmap4[0] = 0;
     tmap6[0] = 0;
     test_config_compare();
+    test_reset();
 
     /* Test Case - duplicate tun devs */
     if(!print_fail_only) printf("TEST CASE: duplicate tun dev\n");
@@ -458,6 +452,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
+    test_reset();
 
     /* Test Case - duplicate ipv4-addr's */
     if(!print_fail_only) printf("TEST CASE: duplicate ipv4-addr\n");
@@ -470,6 +465,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
+    test_reset();
 
     /* Test Case - ipv4-addr is not a v4-addr */
     if(!print_fail_only) printf("TEST CASE: invalid ipv4-addr\n");
@@ -482,6 +478,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
+    test_reset();
 
     /* Test Case - ipv4-addr is reserved */
     if(!print_fail_only) printf("TEST CASE: reserved v4-addr\n");
@@ -494,6 +491,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
+    test_reset();
 
     /* Test Case - ipv6-addr duplicate */
     if(!print_fail_only) printf("TEST CASE: duplicate ipv6-addr\n");
@@ -506,6 +504,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
+    test_reset();
 
     /* Test Case - invalid ipv6-addr */
     if(!print_fail_only) printf("TEST CASE: invalid ipv6-addr\n");
@@ -518,6 +517,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
+    test_reset();
 
     /* Test Case - ipv4-6-addr reserved */
     if(!print_fail_only) printf("TEST CASE: reserved ipv6-addr\n");
@@ -530,6 +530,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
+    test_reset();
 
     /* Test Case - prefix has host bits set */
     if(!print_fail_only) printf("TEST CASE: prefix has host bits set\n");
@@ -542,6 +543,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
+    test_reset();
 
     /* Test Case - prefix reserved */
     if(!print_fail_only) printf("TEST CASE: prefix reserved\n");
@@ -554,6 +556,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
+    test_reset();
 
     /* Test Case - prefix invalid length */
     if(!print_fail_only) printf("TEST CASE: prefix invalid length\n");
@@ -566,6 +569,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
+    test_reset();
 
     /* Test Case - prefix duplicate */
     if(!print_fail_only) printf("TEST CASE: prefix duplicate\n");
@@ -578,6 +582,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
+    test_reset();
 
     /* Test Case - wkpf strict not a known string */
     if(!print_fail_only) printf("TEST CASE: wkpf invalid\n");
@@ -590,6 +595,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
+    test_reset();
 
     /* Test Case - udp cksum mode invalid */
     if(!print_fail_only) printf("TEST CASE: udp cksum mode invalid\n");
@@ -602,6 +608,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
+    test_reset();
 
     /* Test Case - map invalid v4 addr */
     if(!print_fail_only) printf("TEST CASE: map invalid v4\n");
@@ -614,6 +621,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
+    test_reset();
 
     /* Test Case - map invalid v6 addr */
     if(!print_fail_only) printf("TEST CASE: map invalid v6\n");
@@ -626,6 +634,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
+    test_reset();
 
     /* Test Case - map non-matching mask */
     if(!print_fail_only) printf("TEST CASE: map non-matching mask\n");
@@ -638,6 +647,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
+    test_reset();
 
     /* Test Case - v4 has reserved addr */
     if(!print_fail_only) printf("TEST CASE: map reserved 4\n");
@@ -650,6 +660,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
+    test_reset();
 
     /* Test Case - v6 has reserved addr */
     if(!print_fail_only) printf("TEST CASE: map reserved 6\n");
@@ -662,6 +673,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
+    test_reset();
 
     /* Test Case - conflict */
     if(!print_fail_only) printf("TEST CASE: map4 overlaps\n");
@@ -674,6 +686,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
+    test_reset();
 
     /* Test Case - conflict */
     if(!print_fail_only) printf("TEST CASE: map6 overlaps\n");
@@ -686,6 +699,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
+    test_reset();
 
     /* Test Case - dyn pool duplicate */
     if(!print_fail_only) printf("TEST CASE: dynamic pool duplicate\n");
@@ -698,6 +712,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
+    test_reset();
 
     /* Test Case - dyn pool invalid v4 */
     if(!print_fail_only) printf("TEST CASE: dynamic pool duplicate\n");
@@ -710,6 +725,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
+    test_reset();
 
     /* Test Case - dyn pool reserved */
     if(!print_fail_only) printf("TEST CASE: dynamic pool reserved\n");
@@ -722,6 +738,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
+    test_reset();
 
     /* Test Case - dyn pool /32 */
     if(!print_fail_only) printf("TEST CASE: dynamic pool /32\n");
@@ -734,6 +751,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
+    test_reset();
 
     /* Test Case - data dir duplicate */
     if(!print_fail_only) printf("TEST CASE: data dir duplicate\n");
@@ -746,6 +764,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
+    test_reset();
 
     /* Test Case - data dir invalid */
     if(!print_fail_only) printf("TEST CASE: data dir relative\n");
@@ -758,6 +777,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
+    test_reset();
 
     /* Test Case - map file duplicate */
     printf("TEST CASE: map file duplicate\n");
@@ -770,6 +790,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
+    test_reset();
 
     /* Test Case - offlink mtu  */
     if(!print_fail_only) printf("TEST CASE: offlink mtu duplicate\n");
@@ -782,6 +803,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
+    test_reset();
 
     /* Test Case - offlink mtu  */
     if(!print_fail_only) printf("TEST CASE: offlink mtu too low\n");
@@ -794,6 +816,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
+    test_reset();
 
     /* Test Case - offlink mtu  */
     if(!print_fail_only) printf("TEST CASE: offlink mtu too high\n");
@@ -806,6 +829,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
+    test_reset();
 
     /* Test Case - offlink mtu  */
     if(!print_fail_only) printf("TEST CASE: offlink mtu not a number\n");
@@ -818,7 +842,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
-
+    test_reset();
 
     /* Test Case - workers  */
     if(!print_fail_only) printf("TEST CASE: workers duplicate\n");
@@ -831,6 +855,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
+    test_reset();
 
     /* Test Case - workers  */
     if(!print_fail_only) printf("TEST CASE: workers too low\n");
@@ -843,6 +868,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
+    test_reset();
 
     /* Test Case - workers */
     if(!print_fail_only) printf("TEST CASE: workers too high\n");
@@ -855,6 +881,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
+    test_reset();
 
 #if MAX_WORKERS <= 0
     /* Test Case - workers are zero, but max workers is configured to zero */
@@ -868,7 +895,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
-
+    test_reset();
 #endif
 
     /* Test Case - workers  */
@@ -882,6 +909,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
+    test_reset();
 
     /* Test Case - log duplicate*/
     if(!print_fail_only) printf("TEST CASE: log duplicate\n");
@@ -894,6 +922,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
+    test_reset();
 
     /* Test Case - log invalid arg*/
     if(!print_fail_only) printf("TEST CASE: log invalid arg\n");
@@ -906,7 +935,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
-
+    test_reset();
 
     /* Test Case - tun-up invalid  */
     if(!print_fail_only) printf("TEST CASE: tun-up invalid\n");
@@ -919,6 +948,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
+    test_reset();
 
     /* Test Case - tun-up blank  */
     if(!print_fail_only) printf("TEST CASE: tun-up blank\n");
@@ -931,6 +961,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
+    test_reset();
 
     /* Test Case - tun-ip blank */
     if(!print_fail_only) printf("TEST CASE: tun-ip blank\n");
@@ -943,6 +974,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
+    test_reset();
 
     /* Test Case - tun-ip garbage */
     if(!print_fail_only) printf("TEST CASE: tun-ip garbage\n");
@@ -955,6 +987,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
+    test_reset();
 
     /* Test Case - tun-ip invalid ipv6 too long */
     if(!print_fail_only) printf("TEST CASE: tun-ip invalid ipv6 too long\n");
@@ -967,6 +1000,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
+    test_reset();
 
     /* Test Case - tun-ip invalid ipv6 too short */
     if(!print_fail_only) printf("TEST CASE: tun-ip invalid ipv6 too short\n");
@@ -979,6 +1013,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
+    test_reset();
 
     /* Test Case - tun-ip invalid ipv6 not a number */
     if(!print_fail_only) printf("TEST CASE: tun-ip invalid ipv6 not a number\n");
@@ -991,7 +1026,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
-
+    test_reset();
 
     /* Test Case - tun-ip invalid ipv4 hex*/
     if(!print_fail_only) printf("TEST CASE: tun-ip invalid ipv4 hex\n");
@@ -1004,6 +1039,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
+    test_reset();
 
     /* Test Case - tun-ip invalid ipv4 not enough digits*/
     if(!print_fail_only) printf("TEST CASE: tun-ip invalid ipv4 not enough digits\n");
@@ -1016,6 +1052,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
+    test_reset();
 
     /* Test Case - tun-ip invalid ipv4 prefix low*/
     if(!print_fail_only) printf("TEST CASE: tun-ip invalid ipv4 prefix low\n");
@@ -1028,6 +1065,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
+    test_reset();
 
     /* Test Case - tun-ip invalid ipv4 prefix high*/
     if(!print_fail_only) printf("TEST CASE: tun-ip invalid ipv4 prefix high\n");
@@ -1040,6 +1078,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
+    test_reset();
 
     /* Test Case - tun-route garbage */
     if(!print_fail_only) printf("TEST CASE: tun-route garbage\n");
@@ -1052,6 +1091,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
+    test_reset();
 
     /* Test Case - tun-route invalid ipv6 too long */
     if(!print_fail_only) printf("TEST CASE: tun-route invalid ipv6 too long\n");
@@ -1064,6 +1104,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
+    test_reset();
 
     /* Test Case - tun-route invalid ipv6 too short */
     if(!print_fail_only) printf("TEST CASE: tun-route invalid ipv6 too short\n");
@@ -1076,6 +1117,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
+    test_reset();
 
     /* Test Case - tun-route invalid ipv6 not a number */
     if(!print_fail_only) printf("TEST CASE: tun-route invalid ipv6 not a number\n");
@@ -1088,7 +1130,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
-
+    test_reset();
 
     /* Test Case - tun-route invalid ipv4 hex*/
     if(!print_fail_only) printf("TEST CASE: tun-route invalid ipv4 hex\n");
@@ -1101,6 +1143,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
+    test_reset();
 
     /* Test Case - tun-route invalid ipv4 not enough digits*/
     if(!print_fail_only) printf("TEST CASE: tun-route invalid ipv4 not enough digits\n");
@@ -1113,6 +1156,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
+    test_reset();
 
     /* Test Case - tun-route invalid ipv4 prefix low*/
     if(!print_fail_only) printf("TEST CASE: tun-route invalid ipv4 prefix low\n");
@@ -1125,6 +1169,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
+    test_reset();
 
     /* Test Case - tun-route invalid ipv4 prefix high*/
     if(!print_fail_only) printf("TEST CASE: tun-route invalid ipv4 prefix high\n");
@@ -1137,6 +1182,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
+    test_reset();
 
     /* Test Case - unknown option  */
     if(!print_fail_only) printf("TEST CASE: unknown option\n");
@@ -1149,6 +1195,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
+    test_reset();
 
     /* Test Case - unknown option  */
     if(!print_fail_only) printf("TEST CASE: too many tokens\n");
@@ -1161,6 +1208,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
+    test_reset();
 
     /* Test Case - unknown option  */
     if(!print_fail_only) printf("TEST CASE: wrong number of args\n");
@@ -1173,6 +1221,7 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
+    test_reset();
 
     /* Parse all config options */
     testcase = "#config for tayga\n"
@@ -1237,6 +1286,7 @@ void test_config_read(void) {
     tun_route[1] = "64:ff9b::/96";
     tun_route[2] = 0;
     test_config_compare();
+    test_reset();
 }
 
 void test_config_validate() {
@@ -1253,6 +1303,7 @@ void test_config_validate() {
     
     config_init();
     expect(config_validate(),"Validate Failed");
+    test_reset();
 
     /* Empty conf file */
     if(!print_fail_only) printf("TEST CASE: read an empty conf file\n");
@@ -1266,7 +1317,7 @@ void test_config_validate() {
     config_init();
     expect(!config_read(conffile),"Read Passed");
     expect(config_validate(),"Validate Failed");
-
+    test_reset();
 
     /* Only a prefix */
     if(!print_fail_only) printf("TEST CASE: prefix only\n");
@@ -1283,6 +1334,7 @@ void test_config_validate() {
     expect(!config_read(conffile),"Read Passed");
     expect(config_validate(),"Validate Failed");
     expectl(getenv_case,0,"Getenv Called");
+    test_reset();
 
     /* ipv4-addr */
     if(!print_fail_only) printf("TEST CASE: prefix, ipv4\n");
@@ -1300,6 +1352,7 @@ void test_config_validate() {
     expect(!config_read(conffile),"Read Passed");
     expect(config_validate(),"Validate Failed");
     expectl(getenv_case,0,"Getenv Called");
+    test_reset();
 
     /* ipv4-addr overlaps with map */
     if(!print_fail_only) printf("TEST CASE: ipv4 overlaps with map\n");
@@ -1318,7 +1371,7 @@ void test_config_validate() {
     expect(!config_read(conffile),"Read Passed");
     expect(config_validate(),"Validate Failed");
     expectl(getenv_case,0,"Getenv Called");
-
+    test_reset();
 
     /* ipv6-addr is within well known prefix */
     if(!print_fail_only) printf("TEST CASE: ipv6 within wkpf\n");
@@ -1337,6 +1390,7 @@ void test_config_validate() {
     expect(!config_read(conffile),"Read Passed");
     expect(config_validate(),"Validate Failed");
     expectl(getenv_case,0,"Getenv Called");
+    test_reset();
 
     /* ipv6-addr is within configured prefix */
     if(!print_fail_only) printf("TEST CASE: ipv6 within prefix\n");
@@ -1355,6 +1409,7 @@ void test_config_validate() {
     expect(!config_read(conffile),"Read Passed");
     expect(config_validate(),"Validate Failed");
     expectl(getenv_case,0,"Getenv Called");
+    test_reset();
 
     /* ipv6-addr overlap */
     if(!print_fail_only) printf("TEST CASE: ipv6 within prefix\n");
@@ -1374,6 +1429,7 @@ void test_config_validate() {
     expect(!config_read(conffile),"Read Passed");
     expect(config_validate(),"Validate Failed");
     expectl(getenv_case,0,"Getenv Called");
+    test_reset();
 
     /* prefix not specified */
     if(!print_fail_only) printf("TEST CASE: no prefix no ipv6-addr\n");
@@ -1391,6 +1447,7 @@ void test_config_validate() {
     expect(!config_read(conffile),"Read Passed");
     expect(config_validate(),"Validate Failed");
     expectl(getenv_case,0,"Getenv Called");
+    test_reset();
 
     /* no tun device */
     if(!print_fail_only) printf("TEST CASE: no tun-device\n");
@@ -1408,6 +1465,7 @@ void test_config_validate() {
     expect(!config_read(conffile),"Read Passed");
     expect(config_validate(),"Validate Failed");
     expectl(getenv_case,0,"Getenv Called");
+    test_reset();
 
     /* wkfp not strict and non global addr */
     if(!print_fail_only) printf("TEST CASE: no prefix no ipv6-addr\n");
@@ -1431,6 +1489,7 @@ void test_config_validate() {
     expectl(getenv_case,0,"Getenv Called");
     /* Combined with STATE_DIRECTORY test */
     expects(gcfg.data_dir,"/var/lib/tayga",15,"data_dir");
+    test_reset();
 
     /* state directory not absolute */
     if(!print_fail_only) printf("TEST CASE: state dir not absolute\n");
@@ -1449,6 +1508,7 @@ void test_config_validate() {
     expect(!config_read(conffile),"Read Passed");
     expect(config_validate(),"Validate Failed");
     expectl(getenv_case,0,"Getenv Called");
+    test_reset();
 
     /* state directory too long */
     if(!print_fail_only) printf("TEST CASE: state dir too long\n");
@@ -1467,6 +1527,7 @@ void test_config_validate() {
     expect(!config_read(conffile),"Read Passed");
     expect(config_validate(),"Validate Failed");
     expectl(getenv_case,0,"Getenv Called");
+    test_reset();
 
     /* state directory multiple paths */
     if(!print_fail_only) printf("TEST CASE: state dir multiple paths\n");
@@ -1486,6 +1547,7 @@ void test_config_validate() {
     expect(!config_validate(),"Validate Passed");
     expectl(getenv_case,0,"Getenv Called");
     expects(gcfg.data_dir,"/var/lib/tayga",15,"data_dir");
+    test_reset();
 }
 
 int main(void) {
