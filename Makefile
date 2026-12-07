@@ -6,7 +6,7 @@ CFLAGS ?= -Wall -O2
 LDFLAGS ?= -flto=auto
 LDLIBS := -lpthread
 SOURCES := nat64.c addrmap.c dynamic.c tayga.c conffile.c log.c tun.c
-IS_GCC := $(shell $(CC) -v 2>&1 | grep -q 'gcc' && echo 1)
+IS_GCC := $(shell $(CC) --version 2>&1 | grep -q 'gcc' && echo 1)
 
 #Default installation paths (may be overridden by environment variables)
 prefix ?= /usr/local
