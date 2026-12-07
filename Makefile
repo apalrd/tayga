@@ -96,7 +96,9 @@ taygabe: $(SOURCES)
 .PHONY: test
 test: unit_conffile
 	./unit_conffile
+ifeq ($(IS_GCC),1)
 	gcov -b -c -f -g unit_conffile-conffile > conffile.gcov
+endif
 
 # these are only valid for GCC
 TEST_CFLAGS := $(CFLAGS) -Werror -DCOVERAGE_TESTING -g
