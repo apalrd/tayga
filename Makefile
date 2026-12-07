@@ -6,6 +6,7 @@ CFLAGS ?= -Wall -O2
 LDFLAGS ?= -flto=auto
 LDLIBS := -lpthread
 SOURCES := nat64.c addrmap.c dynamic.c tayga.c conffile.c log.c tun.c
+IS_GCC := $(shell $(CC) --version 2>&1 | grep -q 'gcc' && echo 1)
 
 #Default installation paths (may be overridden by environment variables)
 prefix ?= /usr/local
@@ -95,11 +96,14 @@ taygabe: $(SOURCES)
 .PHONY: test
 test: unit_conffile
 	./unit_conffile
+ifeq ($(IS_GCC),1)
+	gcov -b -c -f -g unit_conffile-conffile > conffile.gcov
+endif
 
 # these are only valid for GCC
-TEST_CFLAGS := $(CFLAGS) -Werror -coverage -DCOVERAGE_TESTING
-ifeq ($(CC),gcc)
-TEST_CFLAGS += -coverage
+TEST_CFLAGS := $(CFLAGS) -Werror -DCOVERAGE_TESTING -g
+ifeq ($(IS_GCC),1)
+TEST_CFLAGS += -coverage -fcondition-coverage -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer
 endif
 TEST_FILES := test/unit.c
 unit_conffile: $(TEST_FILES) test/unit_conffile.c conffile.c addrmap.c tayga.h list.h

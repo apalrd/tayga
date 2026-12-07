@@ -141,8 +141,11 @@ int is_private_ip4_addr(const struct in_addr *a)
  */
 int calc_ip4_mask(struct in_addr *mask, const struct in_addr *addr, int len)
 {
+	if (len == 32) {
+		mask->s_addr = 0xffffffff;
+		return 0;
+	}
 	mask->s_addr = htonl(~(0xffffffff >> len));
-	if (len == 32) mask->s_addr = 0xffffffff;
 	if (addr && (addr->s_addr & ~mask->s_addr))
 		return -1;
 	return 0;
