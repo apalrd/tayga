@@ -72,6 +72,123 @@ char * getenv(const char * var) {
 
 }
 
+/* Function to free any existing memory to avoid memory leaks */
+void test_reset(void) {
+    struct list_head *entry, *tmp;
+    struct map_static *map_static_entry;
+    struct dynamic_pool *dynamic_pool_entry;
+    struct free_addr *free_addr_entry;
+    struct tun_ip4 *tun_ip4_entry;
+    struct tun_ip6 *tun_ip6_entry;
+    
+    /* Free map4_list entries */
+    list_for_each_safe(entry, tmp, &gcfg.map4_list) {
+        map_static_entry = list_entry(entry, struct map_static, map4.list);
+        list_del(&map_static_entry->map4.list);
+        free(map_static_entry);
+    }
+    
+    /* Free map6_list entries */
+    list_for_each_safe(entry, tmp, &gcfg.map6_list) {
+        map_static_entry = list_entry(entry, struct map_static, map6.list);
+        list_del(&map_static_entry->map6.list);
+        free(map_static_entry);
+    }
+    
+    /* Free tun_ip4_list entries */
+    list_for_each_safe(entry, tmp, &gcfg.tun_ip4_list) {
+        tun_ip4_entry = list_entry(entry, struct tun_ip4, list);
+        list_del(&tun_ip4_entry->list);
+        free(tun_ip4_entry);
+    }
+    
+    /* Free tun_ip6_list entries */
+    list_for_each_safe(entry, tmp, &gcfg.tun_ip6_list) {
+        tun_ip6_entry = list_entry(entry, struct tun_ip6, list);
+        list_del(&tun_ip6_entry->list);
+        free(tun_ip6_entry);
+    }
+    
+    /* Free tun_rt4_list entries */
+    list_for_each_safe(entry, tmp, &gcfg.tun_rt4_list) {
+        tun_ip4_entry = list_entry(entry, struct tun_ip4, list);
+        list_del(&tun_ip4_entry->list);
+        free(tun_ip4_entry);
+    }
+    
+    /* Free tun_rt6_list entries */
+    list_for_each_safe(entry, tmp, &gcfg.tun_rt6_list) {
+        tun_ip6_entry = list_entry(entry, struct tun_ip6, list);
+        list_del(&tun_ip6_entry->list);
+        free(tun_ip6_entry);
+    }
+    
+    /* Free dynamic_pool if it exists */
+    if (gcfg.dynamic_pool) {
+        /* Free free_list entries */
+        list_for_each_safe(entry, tmp, &gcfg.dynamic_pool->free_list) {
+            free_addr_entry = list_entry(entry, struct free_addr, list);
+            list_del(&free_addr_entry->list);
+            /* No need to free free_addr_entry as it's part of dynamic_pool */
+        }
+        
+        /* Free mapped_list entries */
+        list_for_each_safe(entry, tmp, &gcfg.dynamic_pool->mapped_list) {
+            struct map_dynamic *map_dynamic_entry;
+            map_dynamic_entry = list_entry(entry, struct map_dynamic, list);
+            list_del(&map_dynamic_entry->list);
+            free(map_dynamic_entry);
+        }
+        
+        /* Free dormant_list entries */
+        list_for_each_safe(entry, tmp, &gcfg.dynamic_pool->dormant_list) {
+            struct map_dynamic *map_dynamic_entry;
+            map_dynamic_entry = list_entry(entry, struct map_dynamic, list);
+            list_del(&map_dynamic_entry->list);
+            free(map_dynamic_entry);
+        }
+        
+        /* Free the dynamic_pool itself */
+        free(gcfg.dynamic_pool);
+        gcfg.dynamic_pool = NULL;
+    }
+    
+    /* Free hash tables if they exist */
+    if (gcfg.hash_table4) {
+        free(gcfg.hash_table4);
+        gcfg.hash_table4 = NULL;
+    }
+    if (gcfg.hash_table6) {
+        free(gcfg.hash_table6);
+        gcfg.hash_table6 = NULL;
+    }
+    
+    /* Free cache entries */
+    list_for_each_safe(entry, tmp, &gcfg.cache_pool) {
+        struct cache_entry *cache_entry;
+        cache_entry = list_entry(entry, struct cache_entry, list);
+        list_del(&cache_entry->list);
+        free(cache_entry);
+    }
+    
+    list_for_each_safe(entry, tmp, &gcfg.cache_active) {
+        struct cache_entry *cache_entry;
+        cache_entry = list_entry(entry, struct cache_entry, list);
+        list_del(&cache_entry->list);
+        free(cache_entry);
+    }
+    
+    /* Clear the lists to their initial state */
+    INIT_LIST_HEAD(&gcfg.map4_list);
+    INIT_LIST_HEAD(&gcfg.map6_list);
+    INIT_LIST_HEAD(&gcfg.tun_ip4_list);
+    INIT_LIST_HEAD(&gcfg.tun_ip6_list);
+    INIT_LIST_HEAD(&gcfg.tun_rt4_list);
+    INIT_LIST_HEAD(&gcfg.tun_rt6_list);
+    INIT_LIST_HEAD(&gcfg.cache_pool);
+    INIT_LIST_HEAD(&gcfg.cache_active);
+}
+
 /* Function to compare tcfg to gcfg */
 void test_config_compare(void) {
     /* Compare every field in the struct */
