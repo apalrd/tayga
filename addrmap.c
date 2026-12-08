@@ -264,6 +264,7 @@ void create_cache(void)
 
 	if (list_empty(&gcfg.cache_pool) && list_empty(&gcfg.cache_active)) {
 		c = calloc(gcfg.cache_size, sizeof(struct cache_entry));
+		gcfg.cache_pool_begin = c;
 		for (i = 0; i < gcfg.cache_size; ++i) {
 			INIT_LIST_HEAD(&c->list);
 			INIT_LIST_HEAD(&c->hash4);
