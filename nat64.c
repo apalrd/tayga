@@ -1098,12 +1098,12 @@ static int parse_ip6(struct pkt *p,int em)
 		return ERROR_DROP;
 	}
 
-	/* IF we got a routing header with segments left
+	/* IF we got a routing header with segments left (non-em packet)
 	 * kick back a Parameter Problem pointing to the seg field
 	 */
-	if(seg_left) {
+	if(seg_left && !em) {
 		seg_ptr += 4;
-		if(!em) log_pkt6(LOG_OPT_REJECT,p,"Routing Header with Segments Left");
+		log_pkt6(LOG_OPT_REJECT,p,"Routing Header with Segments Left");
 		host_send_icmp6_error(4, 0, seg_ptr, p);
 		return ERROR_DROP;
 	}
