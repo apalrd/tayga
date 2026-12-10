@@ -10,6 +10,7 @@ from test_env import (
     test_env,
     test_result,
     router,
+    route_dest,
 )
 from random import randbytes
 from scapy.all import IP, ICMP, UDP, IPv6, Raw, TCP
@@ -1139,8 +1140,14 @@ def sec_4_4():
     # must not generate one when they are embedded in an ICMPv4 error. The outer
     # message is a valid error which translates normally (see sec_4_3), so
     # translation proceeds to the inner packet, which tayga must then drop silently.
-    in4_dst = str(test.public_ipv4)
-    in4_src = str(test.public_ipv6_xlate)
+    #
+    # If tayga wrongly answers the inner packet, the reply is sent to the inner source.
+    # That must route to the test interface (tun0) so send_and_none sees it. It must
+    # never be inside the NAT64 pool / prefix, or it routes straight back into tayga
+    # and loops without ever being seen. So the inner source is the IPv4 test host
+    # (on tun0) and the inner destination is the translated address.
+    in4_dst = str(test.public_ipv6_xlate)
+    in4_src = str(test.public_ipv4)
 
     # Embedded Hop Limit Exceeded (TTL 1 and 0)
     inner = IP(dst=in4_dst,src=in4_src,proto=16,len=128+20,ttl=1) / Raw(randbytes(128))
@@ -1195,7 +1202,7 @@ def sec_4_4():
     inner = IP(dst="42.69.0.2",src=str(test.public_ipv4),proto=16,len=128+20,ttl=64) / Raw(randbytes(128))
     send_pkt = IP(dst=str(test.public_ipv6_xlate),src="42.69.0.2") / ICMP(type=3,code=1) / inner
     test.send_and_none(send_pkt, "Embedded Invalid SA")
-    inner = IP(dst="192.168.88.1",src=str(test.public_ipv6_xlate),proto=16,len=128+20,ttl=64) / Raw(randbytes(128))
+    inner = IP(dst="192.168.88.1",src="42.69.0.2",proto=16,len=128+20,ttl=64) / Raw(randbytes(128))
     send_pkt = IP(dst=str(test.public_ipv6_xlate),src="42.69.0.2") / ICMP(type=3,code=1) / inner
     test.send_and_none(send_pkt, "Embedded Invalid DA")
 
@@ -1811,8 +1818,14 @@ def sec_5_4():
     # must not generate one when they are embedded in an ICMPv6 error. The outer
     # message is a valid error which translates normally (see sec_5_3), so
     # translation proceeds to the inner packet, which tayga must then drop silently.
-    in6_dst = str(test.public_ipv6)
-    in6_src = str(test.public_ipv4_xlate)
+    #
+    # If tayga wrongly answers the inner packet, the reply is sent to the inner source.
+    # That must route to the test interface (tun0) so send_and_none sees it. It must
+    # never be inside the NAT64 prefix, or it routes straight back into tayga and
+    # loops without ever being seen. So the inner source is the IPv6 test host
+    # (on tun0) and the inner destination is the translated address.
+    in6_dst = str(test.public_ipv4_xlate)
+    in6_src = str(test.public_ipv6)
 
     # Embedded Routing header w/ segments left (would be Parameter Problem)
     inner = IPv6(dst=in6_dst,src=in6_src,plen=72+8) / IPv6ExtHdrRouting(nh=16,segleft=4,type=253) / Raw(randbytes(72))
@@ -1833,7 +1846,7 @@ def sec_5_4():
     test.send_and_none(send_pkt, "Embedded Hop Limit Exceeded (hlim 0)")
 
     # Embedded Proto Unreach - addressed to tayga itself
-    inner = IPv6(dst=str(test.tayga_ipv6),src=in6_dst,nh=16,plen=128) / Raw(randbytes(128))
+    inner = IPv6(dst=str(test.tayga_ipv6),src=in6_src,nh=16,plen=128) / Raw(randbytes(128))
     send_pkt = IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6)) / ICMPv6DestUnreach(code=3) / inner
     test.send_and_none(send_pkt, "Embedded Proto Unreach (addressed to tayga)")
 
@@ -1870,12 +1883,17 @@ def sec_5_4():
     rt.apply()
     wk_outer_dst = test.xlate("42.69.0.1","64:ff9b::")
     wk_private = test.xlate("192.168.88.1","64:ff9b::")
+    # The invalid inner source is inside the prefix, so a reply to it would loop back
+    # into tayga. A more specific route sends anything addressed to it to tun0 instead.
+    rt_priv = router(wk_private + "/128", route_dest.ROUTE_TEST)
+    rt_priv.apply()
     inner = IPv6(dst=str(test.public_ipv6),src=wk_private,nh=16,plen=128) / Raw(randbytes(128))
     send_pkt = IPv6(dst=wk_outer_dst,src=str(test.public_ipv6)) / ICMPv6DestUnreach(code=3) / inner
     test.send_and_none(send_pkt, "Embedded Invalid SA")
     inner = IPv6(dst=wk_private,src=str(test.public_ipv6),nh=16,plen=128) / Raw(randbytes(128))
     send_pkt = IPv6(dst=wk_outer_dst,src=str(test.public_ipv6)) / ICMPv6DestUnreach(code=3) / inner
     test.send_and_none(send_pkt, "Embedded Invalid DA")
+    rt_priv.remove()
     rt.remove()
 
     # reset expected
