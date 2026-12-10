@@ -486,7 +486,7 @@ static int parse_ip4(struct pkt *p)
 
 	/* Not long enough for IPv4 header */
 	if (p->data_len < sizeof(struct ip4)) {
-		log_pkt4(LOG_OPT_DROP,p,"IP Header Length");
+		// Cannot log, since that would dereference a short buffer
 		return ERROR_DROP;
 	}
 
@@ -1014,8 +1014,10 @@ static int parse_ip6(struct pkt *p,int em)
 
 	p->ip6 = (struct ip6 *)(p->data);
 
-	if (p->data_len < sizeof(struct ip6) ||
-			(ntohl(p->ip6->ver_tc_fl) >> 28) != 6 ||
+	if (p->data_len < sizeof(struct ip6)) {
+		//Cannot log this error, since we cannot safely dereference the IPs
+		return ERROR_DROP;
+	} else if((ntohl(p->ip6->ver_tc_fl) >> 28) != 6 ||
 			validate_ip6_addr(&p->ip6->src) ||
 			validate_ip6_addr(&p->ip6->dest)) {
 		/* Do not log if the src or dest was multicast */

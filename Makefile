@@ -1,12 +1,14 @@
 TOPDIR := $(realpath $(dir $(lastword $(MAKEFILE_LIST))))
 
 # Default compiler flags
-CC ?= gcc
+ifeq ($(origin CC),default)
+CC = gcc
+endif
 CFLAGS ?= -Wall -O2
 LDFLAGS ?= -flto=auto
 LDLIBS := -lpthread
 SOURCES := nat64.c addrmap.c dynamic.c tayga.c conffile.c log.c tun.c
-IS_GCC := $(shell $(CC) --version 2>&1 | grep -q 'gcc' && echo 1)
+IS_GCC = $(shell $(CC) --version 2>&1 | grep -qi "gcc" && echo 1)
 
 #Default installation paths (may be overridden by environment variables)
 prefix ?= /usr/local
@@ -94,10 +96,12 @@ taygabe: $(SOURCES)
 
 # Test suite compiles with -Werror to detect compiler warnings
 .PHONY: test
-test: unit_conffile
+test: unit_conffile unit_nat64
 	./unit_conffile
+	./unit_nat64 -q -s 0xd069 -n 50000
 ifeq ($(IS_GCC),1)
 	gcov -b -c -f -g unit_conffile-conffile > conffile.gcov
+	gcov -b -c -f -g unit_nat64-nat64 > nat64.gcov
 endif
 
 # these are only valid for GCC
@@ -108,6 +112,8 @@ endif
 TEST_FILES := test/unit.c
 unit_conffile: $(TEST_FILES) test/unit_conffile.c conffile.c addrmap.c tayga.h list.h
 	$(CC) $(TEST_CFLAGS) -I. -o unit_conffile $(TEST_FILES) test/unit_conffile.c conffile.c addrmap.c $(LDFLAGS)
+unit_nat64: $(TEST_FILES) test/unit_nat64.c nat64.c addrmap.c tayga.h list.h conffile.c
+	$(CC) $(TEST_CFLAGS) -I. -o unit_nat64 $(TEST_FILES) test/unit_nat64.c nat64.c addrmap.c conffile.c $(LDFLAGS)
 
 .PHONY: integration
 integration: tayga
@@ -136,7 +142,7 @@ man:
 .PHONY: clean
 clean:
 	$(RM) tayga taygabe tayga-nat64.tar tayga-clat.tar tayga.tar
-	$(RM) unit_conffile *.gcda *.gcno
+	$(RM) unit_conffile unit_nat64 *.gcda *.gcno *.gcov
 
 # Install tayga and man pages
 .PHONY: install

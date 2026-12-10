@@ -72,113 +72,6 @@ char * getenv(const char * var) {
 
 }
 
-/* Function to free any existing memory to avoid memory leaks */
-void test_reset(void) {
-    struct list_head *entry, *tmp;
-    struct map4 *map4;
-    struct map6 *map6;
-    struct map_static *s;
-    struct map_dynamic *d;
-    struct tun_ip4 *tun_ip4_entry;
-    struct tun_ip6 *tun_ip6_entry;
-    
-    /* Free map6_list entries */
-    list_for_each_safe(entry, tmp, &gcfg.map6_list) {
-        map6 = list_entry(entry, struct map6, list);
-        list_del(&map6->list);
-        //Do not free, this will cause a use-after-free when we traverse the ipv4 list
-    }
-
-    /* Free map4_list entries */
-    list_for_each_safe(entry, tmp, &gcfg.map4_list) {
-        map4 = list_entry(entry, struct map4, list);
-        list_del(&map4->list);
-        //Get parent entry and free it
-        switch (map4->type) {
-        case MAP_TYPE_STATIC:
-        case MAP_TYPE_RFC6052:
-            s = container_of(map4, struct map_static, map4);
-            free(s);
-            break;
-        case MAP_TYPE_DYNAMIC_HOST:
-            d = container_of(map4, struct map_dynamic, map4);
-            free(d);
-            break;
-        /* DYNAMIC_POOL will be cleaned up later */
-        }
-
-    }
-    
-    /* Free tun_ip4_list entries */
-    list_for_each_safe(entry, tmp, &gcfg.tun_ip4_list) {
-        tun_ip4_entry = list_entry(entry, struct tun_ip4, list);
-        list_del(&tun_ip4_entry->list);
-        free(tun_ip4_entry);
-    }
-    
-    /* Free tun_ip6_list entries */
-    list_for_each_safe(entry, tmp, &gcfg.tun_ip6_list) {
-        tun_ip6_entry = list_entry(entry, struct tun_ip6, list);
-        list_del(&tun_ip6_entry->list);
-        free(tun_ip6_entry);
-    }
-    
-    /* Free tun_rt4_list entries */
-    list_for_each_safe(entry, tmp, &gcfg.tun_rt4_list) {
-        tun_ip4_entry = list_entry(entry, struct tun_ip4, list);
-        list_del(&tun_ip4_entry->list);
-        free(tun_ip4_entry);
-    }
-    
-    /* Free tun_rt6_list entries */
-    list_for_each_safe(entry, tmp, &gcfg.tun_rt6_list) {
-        tun_ip6_entry = list_entry(entry, struct tun_ip6, list);
-        list_del(&tun_ip6_entry->list);
-        free(tun_ip6_entry);
-    }
-    
-    /* Free dynamic_pool if it exists - pool entries cleared by map4/map6 already */
-    if (gcfg.dynamic_pool) {
-        /* Clear dynamic pool */
-        free(gcfg.dynamic_pool);
-        gcfg.dynamic_pool = NULL;
-    }
-    
-    /* Free hash tables if they exist */
-    if (gcfg.hash_table4) {
-        free(gcfg.hash_table4);
-        gcfg.hash_table4 = NULL;
-    }
-    if (gcfg.hash_table6) {
-        free(gcfg.hash_table6);
-        gcfg.hash_table6 = NULL;
-    }
-    
-    /* Free cache entries */
-    list_for_each_safe(entry, tmp, &gcfg.cache_pool) {
-        struct cache_entry *cache_entry;
-        cache_entry = list_entry(entry, struct cache_entry, list);
-        list_del(&cache_entry->list);
-        free(cache_entry);
-    }
-    
-    list_for_each_safe(entry, tmp, &gcfg.cache_active) {
-        struct cache_entry *cache_entry;
-        cache_entry = list_entry(entry, struct cache_entry, list);
-        list_del(&cache_entry->list);
-        free(cache_entry);
-    }
-    
-    /* Clear the lists to their initial state */
-    INIT_LIST_HEAD(&gcfg.map4_list);
-    INIT_LIST_HEAD(&gcfg.map6_list);
-    INIT_LIST_HEAD(&gcfg.tun_ip4_list);
-    INIT_LIST_HEAD(&gcfg.tun_ip6_list);
-    INIT_LIST_HEAD(&gcfg.tun_rt4_list);
-    INIT_LIST_HEAD(&gcfg.tun_rt6_list);
-    INIT_LIST_HEAD(&gcfg.cache_pool);
-    INIT_LIST_HEAD(&gcfg.cache_active);
-}
 
 /* Function to compare tcfg to gcfg */
 void test_config_compare(void) {
@@ -377,7 +270,7 @@ void test_config_init(void) {
      */
 #if defined(__amd64__) && defined(__linux__)
     if(!print_fail_only) printf("TEST CASE: config struct size\n");
-    expectl(sizeof(struct config),2192,"sizeof");
+    expectl(sizeof(struct config),2200,"sizeof");
 #endif
 
     /* Compare to our initialized tcfg */
@@ -564,6 +457,19 @@ void test_config_read(void) {
     expect((long)fd,"fopen");
     if(!fd) return;
     testcase = "prefix 64:ff9b::/95\n";
+    fwrite(testcase,strlen(testcase),1,fd);
+    fclose(fd);
+    
+    config_init();
+    expect(config_read(conffile),"Failed");
+    test_reset();
+
+    /* Test Case - prefix has no length */
+    if(!print_fail_only) printf("TEST CASE: prefix has no length\n");
+    fd = fopen(conffile,"w");
+    expect((long)fd,"fopen");
+    if(!fd) return;
+    testcase = "prefix 64:ff9b::\n";
     fwrite(testcase,strlen(testcase),1,fd);
     fclose(fd);
     

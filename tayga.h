@@ -359,6 +359,7 @@ struct config {
 	int cache_size;
 	uint32_t rand[8];
 	struct list_head cache_pool;
+	struct cache_entry *cache_pool_begin;
 	struct list_head cache_active;
 	time_t last_cache_maint;
 	struct list_head *hash_table4;

@@ -31,3 +31,5 @@ void expects(const char * a, const char * b, int n, const char * res);
 void expect(int check,const char *res);
 /* Overall test status */
 int overall();
+/* Function to free any existing memory to avoid memory leaks */
+void test_reset(void);
