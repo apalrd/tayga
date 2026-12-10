@@ -1102,8 +1102,13 @@ def sec_4_3():
 #############################################
 def sec_4_4():
     global test
+    global expect_class
     global expect_sa
     global expect_da
+    global expect_sa2
+    global expect_da2
+    global expect_ref
+    global expect_len
     global expect_type
     global expect_code
     # Setup config for this section
@@ -1136,26 +1141,54 @@ def sec_4_4():
     test.send_and_check(send_pkt,icmp4_val, "Frag Required and DF Bit Set")
 
 
-    # Embedded packets which would normally cause tayga to generate an ICMPv4 error
-    # must not generate one when they are embedded in an ICMPv4 error. The outer
-    # message is a valid error which translates normally (see sec_4_3), so
-    # translation proceeds to the inner packet, which tayga must then drop silently.
+    # Packets embedded in an ICMPv4 error. The outer message is a valid error which
+    # translates normally (see sec_4_3), so translation proceeds to the inner packet.
+    # Inner packets are context only: they are never forwarded, so they never cause
+    # tayga to originate an ICMP error of its own.
     #
     # If tayga wrongly answers the inner packet, the reply is sent to the inner source.
-    # That must route to the test interface (tun0) so send_and_none sees it. It must
+    # That must route to the test interface (tun0) so the test sees it. It must
     # never be inside the NAT64 pool / prefix, or it routes straight back into tayga
     # and loops without ever being seen. So the inner source is the IPv4 test host
     # (on tun0) and the inner destination is the translated address.
     in4_dst = str(test.public_ipv6_xlate)
     in4_src = str(test.public_ipv4)
 
+    # Inner packets which would be an error at the top level, but are simply
+    # translated when embedded: the outer error and the inner packet are both
+    # translated normally. TTL is neither checked nor decremented for the inner
+    # packet, and the IPv4 options (Strict Source Route) are dropped.
+    saved = (expect_sa, expect_da, expect_class, expect_type, expect_code)
+    expect_len = -1
+    expect_class = ICMPv6DestUnreach()
+    expect_sa = test.public_ipv4_xlate
+    expect_da = test.public_ipv6
+    expect_sa2 = test.public_ipv4_xlate
+    expect_da2 = test.public_ipv6
+    expect_type = 1
+    expect_code = 0
+
     # Embedded Hop Limit Exceeded (TTL 1 and 0)
-    inner = IP(dst=in4_dst,src=in4_src,proto=16,len=128+20,ttl=1) / Raw(randbytes(128))
+    data = randbytes(128)
+    expect_ref = IP(dst=in4_dst,src=in4_src,proto=16,len=128+20,ttl=1) / Raw(data)
+    send_pkt = IP(dst=str(test.public_ipv6_xlate),src=str(test.public_ipv4)) / ICMP(type=3,code=1) / expect_ref
+    test.send_and_check(send_pkt,ip6_nest_val, "Embedded Hop Limit Exceeded (TTL 1)")
+    data = randbytes(128)
+    expect_ref = IP(dst=in4_dst,src=in4_src,proto=16,len=128+20,ttl=0) / Raw(data)
+    send_pkt = IP(dst=str(test.public_ipv6_xlate),src=str(test.public_ipv4)) / ICMP(type=3,code=1) / expect_ref
+    test.send_and_check(send_pkt,ip6_nest_val, "Embedded Hop Limit Exceeded (TTL 0)")
+
+    # Embedded Strict Source Route option (would be Source Route Failed)
+    # The expected inner packet is the same packet without the option
+    data = randbytes(128)
+    expect_ref = IP(dst=in4_dst,src=in4_src,proto=16,len=128+20,ttl=64) / Raw(data)
+    inner = IP(dst=in4_dst,src=in4_src,proto=16,ttl=64,options=IPOption_SSRR(routers=["1.2.3.4","4.5.6.7"])) / Raw(data)
     send_pkt = IP(dst=str(test.public_ipv6_xlate),src=str(test.public_ipv4)) / ICMP(type=3,code=1) / inner
-    test.send_and_none(send_pkt, "Embedded Hop Limit Exceeded (TTL 1)")
-    inner = IP(dst=in4_dst,src=in4_src,proto=16,len=128+20,ttl=0) / Raw(randbytes(128))
-    send_pkt = IP(dst=str(test.public_ipv6_xlate),src=str(test.public_ipv4)) / ICMP(type=3,code=1) / inner
-    test.send_and_none(send_pkt, "Embedded Hop Limit Exceeded (TTL 0)")
+    test.send_and_check(send_pkt,ip6_nest_val, "Embedded Strict Source Route (option dropped)")
+
+    (expect_sa, expect_da, expect_class, expect_type, expect_code) = saved
+
+    # Inner packets which tayga cannot translate are dropped, with no error generated
 
     # Embedded Frag Required and DF Bit Set
     # The embedded packet is truncated, as in a real ICMP error, so its length
@@ -1163,11 +1196,6 @@ def sec_4_4():
     inner = IP(dst=in4_dst,src=in4_src,proto=16,flags="DF",len=1500,ttl=64) / Raw(randbytes(128))
     send_pkt = IP(dst=str(test.public_ipv6_xlate),src=str(test.public_ipv4)) / ICMP(type=3,code=1) / inner
     test.send_and_none(send_pkt, "Embedded Frag Required and DF Bit Set")
-
-    # Embedded Strict Source Route option (would be Source Route Failed)
-    inner = IP(dst=in4_dst,src=in4_src,proto=16,ttl=64,options=IPOption_SSRR(routers=["1.2.3.4","4.5.6.7"])) / Raw(randbytes(128))
-    send_pkt = IP(dst=str(test.public_ipv6_xlate),src=str(test.public_ipv4)) / ICMP(type=3,code=1) / inner
-    test.send_and_none(send_pkt, "Embedded Strict Source Route")
 
     # Embedded Proto Unreach - addressed to tayga itself but not ICMP
     inner = IP(dst=str(test.tayga_ipv4),src=in4_src,proto=16,len=128+20,ttl=64) / Raw(randbytes(128))
@@ -1766,6 +1794,10 @@ def sec_5_3():
 def sec_5_4():
     global expect_sa
     global expect_da
+    global expect_sa2
+    global expect_da2
+    global expect_ref
+    global expect_len
     global expect_id
     global expect_seq
     global expect_type
@@ -1814,36 +1846,57 @@ def sec_5_4():
     test.send_and_check(send_pkt,icmp6_val, "Proto Unreach")
 
 
-    # Embedded packets which would normally cause tayga to generate an ICMPv6 error
-    # must not generate one when they are embedded in an ICMPv6 error. The outer
-    # message is a valid error which translates normally (see sec_5_3), so
-    # translation proceeds to the inner packet, which tayga must then drop silently.
+    # Packets embedded in an ICMPv6 error. The outer message is a valid error which
+    # translates normally (see sec_5_3), so translation proceeds to the inner packet.
+    # Inner packets are context only: they are never forwarded, so they never cause
+    # tayga to originate an ICMP error of its own.
     #
     # If tayga wrongly answers the inner packet, the reply is sent to the inner source.
-    # That must route to the test interface (tun0) so send_and_none sees it. It must
+    # That must route to the test interface (tun0) so the test sees it. It must
     # never be inside the NAT64 prefix, or it routes straight back into tayga and
     # loops without ever being seen. So the inner source is the IPv6 test host
     # (on tun0) and the inner destination is the translated address.
     in6_dst = str(test.public_ipv4_xlate)
     in6_src = str(test.public_ipv6)
 
+    # Inner packets which would be an error at the top level, but are simply
+    # translated when embedded: the outer error and the inner packet are both
+    # translated normally. Hop limit is neither checked nor decremented for the inner
+    # packet, and the Routing and Hop-By-Hop headers are dropped.
+    expect_len = -1
+    expect_sa = test.public_ipv6_xlate
+    expect_da = test.public_ipv4
+    expect_sa2 = test.public_ipv6_xlate
+    expect_da2 = test.public_ipv4
+    expect_type = 3
+    expect_code = 1
+
     # Embedded Routing header w/ segments left (would be Parameter Problem)
-    inner = IPv6(dst=in6_dst,src=in6_src,plen=72+8) / IPv6ExtHdrRouting(nh=16,segleft=4,type=253) / Raw(randbytes(72))
+    # The expected inner packet is the same packet without the extension header
+    data = randbytes(128)
+    expect_ref = IPv6(dst=in6_dst,src=in6_src,nh=16,plen=128) / Raw(data)
+    inner = IPv6(dst=in6_dst,src=in6_src,plen=128+8) / IPv6ExtHdrRouting(nh=16,segleft=4,type=253) / Raw(data)
     send_pkt = IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6)) / ICMPv6DestUnreach(code=3) / inner
-    test.send_and_none(send_pkt, "Embedded Routing w/ segments left")
+    test.send_and_check(send_pkt,ip_nest_val, "Embedded Routing w/ segments left (header dropped)")
 
     # Embedded Hop-By-Hop + Routing w/ segments left
-    inner = IPv6(dst=in6_dst,src=in6_src,plen=72+8+8) / IPv6ExtHdrHopByHop() / IPv6ExtHdrRouting(nh=16,segleft=4,type=253) / Raw(randbytes(72))
+    data = randbytes(128)
+    expect_ref = IPv6(dst=in6_dst,src=in6_src,nh=16,plen=128) / Raw(data)
+    inner = IPv6(dst=in6_dst,src=in6_src,plen=128+8+8) / IPv6ExtHdrHopByHop() / IPv6ExtHdrRouting(nh=16,segleft=4,type=253) / Raw(data)
     send_pkt = IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6)) / ICMPv6DestUnreach(code=3) / inner
-    test.send_and_none(send_pkt, "Embedded Hop-By-Hop + Routing w/ segments left")
+    test.send_and_check(send_pkt,ip_nest_val, "Embedded Hop-By-Hop + Routing w/ segments left (headers dropped)")
 
     # Embedded Hop Limit Exceeded (hlim 1 and 0)
-    inner = IPv6(dst=in6_dst,src=in6_src,nh=16,plen=128,hlim=1) / Raw(randbytes(128))
-    send_pkt = IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6)) / ICMPv6DestUnreach(code=3) / inner
-    test.send_and_none(send_pkt, "Embedded Hop Limit Exceeded (hlim 1)")
-    inner = IPv6(dst=in6_dst,src=in6_src,nh=16,plen=128,hlim=0) / Raw(randbytes(128))
-    send_pkt = IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6)) / ICMPv6DestUnreach(code=3) / inner
-    test.send_and_none(send_pkt, "Embedded Hop Limit Exceeded (hlim 0)")
+    data = randbytes(128)
+    expect_ref = IPv6(dst=in6_dst,src=in6_src,nh=16,plen=128,hlim=1) / Raw(data)
+    send_pkt = IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6)) / ICMPv6DestUnreach(code=3) / expect_ref
+    test.send_and_check(send_pkt,ip_nest_val, "Embedded Hop Limit Exceeded (hlim 1)")
+    data = randbytes(128)
+    expect_ref = IPv6(dst=in6_dst,src=in6_src,nh=16,plen=128,hlim=0) / Raw(data)
+    send_pkt = IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6)) / ICMPv6DestUnreach(code=3) / expect_ref
+    test.send_and_check(send_pkt,ip_nest_val, "Embedded Hop Limit Exceeded (hlim 0)")
+
+    # Inner packets which tayga cannot translate are dropped, with no error generated
 
     # Embedded Proto Unreach - addressed to tayga itself
     inner = IPv6(dst=str(test.tayga_ipv6),src=in6_src,nh=16,plen=128) / Raw(randbytes(128))
