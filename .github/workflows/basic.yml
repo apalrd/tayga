@@ -79,6 +79,5 @@ jobs:
           prepare: |
             pkg install -y gmake llvm
           run: |
-            gmake clean && gmake CFLAGS="-Werror -Wall -O2" CC=clang
-            gmake test
             gmake clean && gmake CFLAGS="-Werror -Wextra -O2" CC=clang
+            gmake test CC=clang
