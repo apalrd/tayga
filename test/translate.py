@@ -883,6 +883,10 @@ def sec_4_2():
     send_pkt = IP(dst=str(test.public_ipv6_xlate),src=str(test.public_ipv4)) / ICMP(type=12,code=0,ptr=20) / IP(dst=str(test.public_ipv4),src=str(test.public_ipv6_xlate)) / ICMP(type=8,code=0,id=221,seq=19)
     test.send_and_none(send_pkt,"Pointer Indicates Error 20")
 
+    # Pointer Indicates Error large enough to cause integer rollover
+    send_pkt = IP(dst=str(test.public_ipv6_xlate),src=str(test.public_ipv4)) / ICMP(type=12,code=0,ptr=255) / IP(dst=str(test.public_ipv4),src=str(test.public_ipv6_xlate)) / ICMP(type=8,code=0,id=221,seq=19)
+    test.send_and_none(send_pkt,"Pointer Indicates Error 255")
+
     # ICMPv4 Missing Required Option
     send_pkt = IP(dst=str(test.public_ipv6_xlate),src=str(test.public_ipv4)) / ICMP(type=12,code=1) / IP(dst=str(test.public_ipv4),src=str(test.public_ipv6_xlate)) / ICMP(type=8,code=0,id=221,seq=19)
     test.send_and_none(send_pkt, "Missing Required Option")
@@ -1592,6 +1596,10 @@ def sec_5_2():
         send_pkt = IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6)) / ICMPv6ParamProblem(code=0,ptr=i) / IPv6(dst=str(test.public_ipv6),src=str(test.public_ipv4_xlate)) / ICMPv6EchoRequest()
         if expect_ptr >= 0: test.send_and_check(send_pkt,icmp4_val, "Parameter Problem Erroneous Header "+str(i))
         else: test.send_and_none(send_pkt, "Parameter Problem Erroneous Header "+str(i))
+
+    # Unreasonably big header number
+    send_pkt = IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6)) / ICMPv6ParamProblem(code=0,ptr=4000000000) / IPv6(dst=str(test.public_ipv6),src=str(test.public_ipv4_xlate)) / ICMPv6EchoRequest()
+    test.send_and_none(send_pkt, "Parameter Problem Erroneous Header 4 billion")
 
     # Parameter Proboem Unrecognized Next Header    
     expect_type = 3

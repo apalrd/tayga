@@ -53,6 +53,7 @@
 #error "Could not find headers for platform"
 #endif
 #include "list.h"
+#include "icmp.h"
 
 #ifdef COVERAGE_TESTING
 //for coverage testing
