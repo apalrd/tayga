@@ -128,23 +128,17 @@ struct tun_pi {
 #endif
 
 /* Size of receive buffer(s) */
-//'save' some bytes in the beginning of the buffer for headers later
 #define RECV_BUF_SIZE (65536+sizeof(struct tun_pi))
-/* Protocol structures */
+
+/* Protocol structures (verify that compiler is correct) */
 static_assert(alignof(struct ip) <= 4,"Struct IP4 must be 4-byte aligned");
 static_assert(sizeof(struct ip) == 20,"Struct IP4 must be 20 bytes long");
 static_assert(alignof(struct ip6_hdr) <= 4,"Struct IP6 must be 4-byte aligned");
 static_assert(sizeof(struct ip6_hdr) == 40,"Struct IP6 must be 40 bytes long");
-
-struct ip6_frag_temp {
-	uint8_t next_header;
-	uint8_t reserved;
-	uint16_t offset_flags; /* 15-3: frag offset, 2-0: flags */
-	uint32_t ident;
-};
-
 static_assert(alignof(struct ip6_frag) <= 4,"Struct ip6_frag must be 4-byte aligned");
 static_assert(sizeof(struct ip6_frag) == 8,"Struct ip6_frag must be 8 bytes long");
+
+
 
 #define	WKPF	(htonl(0x0064ff9b))
 
