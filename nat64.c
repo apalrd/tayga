@@ -172,7 +172,7 @@ static uint16_t ip4_checksum(struct ip4 *ip4, uint32_t data_len, uint8_t proto)
 	return ~sum;
 }
 
-static uint16_t ip6_checksum(struct ip6 *ip6, uint32_t data_len, uint8_t proto)
+static uint16_t ip6_checksum(struct ip6_hdr *ip6, uint32_t data_len, uint8_t proto)
 {
 	uint32_t sum = 0;
 	uint16_t *p;
@@ -190,7 +190,7 @@ static uint16_t ip6_checksum(struct ip6 *ip6, uint32_t data_len, uint8_t proto)
 	return ~sum;
 }
 
-static uint16_t convert_cksum(struct ip6 *ip6, struct ip4 *ip4)
+static uint16_t convert_cksum(struct ip6_hdr *ip6, struct ip4 *ip4)
 {
 	uint64_t sum = 0;
 
@@ -288,7 +288,7 @@ static void host_handle_icmp4(struct pkt *p)
 }
 
 
-static void xlate_header_4to6(struct pkt *p, struct ip6 *ip6,
+static void xlate_header_4to6(struct pkt *p, struct ip6_hdr *ip6,
 		int payload_length)
 {
 	ip6->ip6_flow = htonl((0x6 << 28) | (p->ip4->ip_tos << 20));
@@ -297,7 +297,7 @@ static void xlate_header_4to6(struct pkt *p, struct ip6 *ip6,
 	ip6->ip6_hlim = p->ip4->ip_ttl;
 }
 
-static int xlate_payload_4to6(struct pkt *p, struct ip6 *ip6, int em)
+static int xlate_payload_4to6(struct pkt *p, struct ip6_hdr *ip6, int em)
 {
 	uint16_t *tck;
 	uint16_t cksum;
@@ -1019,7 +1019,7 @@ static int parse_ip6(struct pkt *p,int em)
 	uint8_t seg_left = 0;
 	uint16_t seg_ptr = sizeof(struct ip6);
 
-	p->ip6 = (struct ip6 *)(p->data);
+	p->ip6 = (struct ip6_hdr *)(p->data);
 
 	if (p->data_len < sizeof(struct ip6)) {
 		//Cannot log this error, since we cannot safely dereference the IPs
