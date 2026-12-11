@@ -41,6 +41,8 @@
 #include <pthread.h>
 #include "version.h"
 #include <net/if.h>
+#include <netinet/ip.h>
+#include <netinet/ip6.h>
 #include <netinet/ip_icmp.h>
 #include <netinet/icmp6.h>
 #if defined(__linux__)
@@ -129,40 +131,12 @@ struct tun_pi {
 //'save' some bytes in the beginning of the buffer for headers later
 #define RECV_BUF_SIZE (65536+sizeof(struct tun_pi))
 /* Protocol structures */
+static_assert(alignof(struct ip) <= 4,"Struct IP4 must be 4-byte aligned");
+static_assert(sizeof(struct ip) == 20,"Struct IP4 must be 20 bytes long");
+static_assert(alignof(struct ip6_hdr) <= 4,"Struct IP6 must be 4-byte aligned");
+static_assert(sizeof(struct ip6_hdr) == 40,"Struct IP6 must be 40 bytes long");
 
-struct ip4 {
-	uint8_t ver_ihl; /* 7-4: ver==4, 3-0: IHL */
-	uint8_t tos;
-	uint16_t length;
-	uint16_t ident;
-	uint16_t flags_offset; /* 15-13: flags, 12-0: frag offset */
-	uint8_t ttl;
-	uint8_t proto;
-	uint16_t cksum;
-	struct in_addr src;
-	struct in_addr dest;
-};
-
-static_assert(alignof(struct ip4) <= 4,"Struct IP4 must be 4-byte aligned");
-static_assert(sizeof(struct ip4) == 20,"Struct IP4 must be 20 bytes long");
-
-#define IP4_F_DF	0x4000
-#define IP4_F_MF	0x2000
-#define IP4_F_MASK	0x1fff
-
-struct ip6 {
-	uint32_t ver_tc_fl; /* 31-28: ver==6, 27-20: traf cl, 19-0: flow lbl */
-	uint16_t payload_length;
-	uint8_t next_header;
-	uint8_t hop_limit;
-	struct in6_addr src;
-	struct in6_addr dest;
-};
-
-static_assert(alignof(struct ip6) <= 4,"Struct IP6 must be 4-byte aligned");
-static_assert(sizeof(struct ip6) == 40,"Struct IP6 must be 40 bytes long");
-
-struct ip6_frag {
+struct ip6_frag_temp {
 	uint8_t next_header;
 	uint8_t reserved;
 	uint16_t offset_flags; /* 15-3: frag offset, 2-0: flags */
@@ -171,9 +145,6 @@ struct ip6_frag {
 
 static_assert(alignof(struct ip6_frag) <= 4,"Struct ip6_frag must be 4-byte aligned");
 static_assert(sizeof(struct ip6_frag) == 8,"Struct ip6_frag must be 8 bytes long");
-
-#define IP6_F_MF	0x0001
-#define IP6_F_MASK	0xfff8
 
 #define	WKPF	(htonl(0x0064ff9b))
 
@@ -195,8 +166,8 @@ static_assert(sizeof(struct ip6_frag) == 8,"Struct ip6_frag must be 8 bytes long
 
 /// Packet structure
 struct pkt {
-	struct ip4 *ip4;
-	struct ip6 *ip6;
+	struct ip *ip4;
+	struct ip6_hdr *ip6;
 	struct ip6_frag *ip6_frag;
 	struct icmp6_hdr *icmp; /* Same header used for both IPv4 and IPv6 */
 	uint8_t data_proto;
@@ -206,7 +177,7 @@ struct pkt {
 };
 
 // Ensure that the data field has enough alignment for ip4 and ip6 structs
-static_assert((offsetof(struct pkt, data) & (alignof(struct ip4) - 1)) == 0,"Packet data must be aligned for IP4");
+static_assert((offsetof(struct pkt, data) & (alignof(struct ip) - 1)) == 0,"Packet data must be aligned for IP4");
 static_assert((offsetof(struct pkt, data) & (alignof(struct ip6) - 1)) == 0,"Packet data must be aligned for IP6");
 
 /// Type of mapping in mapping list
