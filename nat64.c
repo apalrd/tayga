@@ -160,14 +160,15 @@ static uint16_t ip4_checksum(struct ip *ip4, uint32_t data_len, uint8_t proto)
 	uint16_t *p;
 	int i;
 
-	for (i = 0, p = (uint16_t *)&ip4->ip_src; i < 4; ++i)
-		sum += *p++;
+	sum += (ip4->ip_src.s_addr & 0xffff) + (ip4->ip_src.s_addr >> 16);
+	sum += (ip4->ip_dst.s_addr & 0xffff) + (ip4->ip_dst.s_addr >> 16);
 	sum += htonl(data_len) >> 16;
 	sum += htonl(data_len) & 0xffff;
 	sum += htons(proto);
 
-	while (sum > 0xffff)
-		sum = (sum & 0xffff) + (sum >> 16);
+	/* Fold carries, cannot require more than two interations */
+	if(sum > 0xffff) sum = (sum & 0xffff) + (sum >> 16);
+	if(sum > 0xffff) sum = (sum & 0xffff) + (sum >> 16);
 
 	return ~sum;
 }
@@ -184,8 +185,8 @@ static uint16_t ip6_checksum(struct ip6_hdr *ip6, uint32_t data_len, uint8_t pro
 	sum += htonl(data_len) & 0xffff;
 	sum += htons(proto);
 
-	while (sum > 0xffff)
-		sum = (sum & 0xffff) + (sum >> 16);
+	if(sum > 0xffff) sum = (sum & 0xffff) + (sum >> 16);
+	if(sum > 0xffff) sum = (sum & 0xffff) + (sum >> 16);
 
 	return ~sum;
 }
@@ -539,7 +540,7 @@ static int parse_ip4(struct pkt *p)
 		}
 
 		if ((uint32_t)((ntohs(p->ip4->ip_off) & IP_OFFMASK) * 8) +
-				p->data_len > 65535) {
+				p->data_len > IP_MAXPACKET) {
 			log_pkt4(LOG_OPT_DROP,p,"Fragment Exceeds Max Length");
 			return ERROR_DROP;
 		}
@@ -1086,7 +1087,7 @@ static int parse_ip6(struct pkt *p,int em)
 		}
 
 		if ((uint32_t)(ntohs(p->ip6_frag->ip6f_offlg) & IP6F_OFF_MASK) +
-				p->data_len > UINT16_MAX) {
+				p->data_len > IP_MAXPACKET) {
 			if(!em) log_pkt6(LOG_OPT_DROP,p,"Fragment Reassembly exceeds max size");
 			return ERROR_DROP;
 		}
