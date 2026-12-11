@@ -864,9 +864,9 @@ static void xlate_header_6to4(struct pkt *p, struct ip *ip4,
 	ip4->ip_len = htons(sizeof(struct ip) + payload_length);
 	/* Have an IPv6 fragment header, translate to a v4 fragment */
 	if (p->ip6_frag) {
-		ip4->ip_id = htons(ntohl(p->ip6_frag->ip_id) & 0xffff);
+		ip4->ip_id = htons(ntohl(p->ip6_frag->ip6f_ident) & 0xffff);
 		ip4->ip_off =
-			htons(ntohs(p->ip6_frag->offset_flags) >> 3);
+			htons(ntohs(p->ip6_frag->ip6f_offlg) >> 3);
 		if (p->ip6_frag->ip6f_offlg & htons(IP6F_MORE_FRAG))
 			ip4->ip_off |= htons(IP_MF);
 		/* Always clear DF bit */
