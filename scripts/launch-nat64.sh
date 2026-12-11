@@ -9,7 +9,7 @@ echo 1 > /proc/sys/net/ipv6/conf/all/forwarding
 TAYGA_PREF64="${TAYGA_PREF64:-64:ff9b::/96}"
 TAYGA_POOL4="${TAYGA_POOL4:-192.168.240.0/20}"
 TAYGA_ADDR4="${TAYGA_ADDR4:-192.168.240.1}"
-#Addr6 not set, tayga will choose on its own
+# Addr6 not set to a default, but may be set by user
 TAYGA_WKPF_STRICT="${TAYGA_WKPF_STRICT:-no}"
 TAYGA_LOG="${TAYGA_LOG:-drop reject icmp self dyn}"
 
@@ -26,6 +26,12 @@ dynamic-pool ${TAYGA_POOL4}
 log ${TAYGA_LOG}
 data-dir /app
 EOF
+
+# If user has set an Addr6, then add it as well
+if ! [ -z "${TAYGA_ADDR6}" ]
+then
+    echo ipv6-addr ${TAYGA_ADDR6} >> /app/tayga.conf
+fi
 
 # Make tunnel adapter
 echo "Creating tunnel adapter"
