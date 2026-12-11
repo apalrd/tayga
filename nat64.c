@@ -443,9 +443,10 @@ static void xlate_4to6_data(struct pkt *p)
 			slog(LOG_WARNING, "error writing packet to tun "
 					"device: %s\n", strerror(errno));
 	} else {
-		header.ip6_frag.ip6_nxt = header.ip6.ip6_nxt;
-		header.ip6_frag.reserved = 0;
-		header.ip6_frag.ip_id = htonl(ntohs(p->ip4->ip_id));
+		header.ip6_frag.ip6f_nxt = header.ip6.ip6_nxt;
+		header.ip6_frag.ip6f_reserved = 0;
+		header.ip6_frag.ip6f_offlg = 0;
+		header.ip6_frag.ip6f_ident = htonl(ntohs(p->ip4->ip_id));
 
 		header.ip6.ip6_nxt = IPPROTO_FRAGMENT;
 
@@ -461,7 +462,7 @@ static void xlate_4to6_data(struct pkt *p)
 
 			header.ip6.ip6_plen =
 				htons(sizeof(struct ip6_frag) + frag_size);
-			header.ip6_frag.offset_flags = htons(off);
+			header.ip6_frag.ip6f_offlg = htons(off);
 
 			iov[1].iov_base = p->data;
 			iov[1].iov_len = frag_size;
@@ -472,7 +473,7 @@ static void xlate_4to6_data(struct pkt *p)
 
 			if (p->data_len || (p->ip4->ip_off &
 							htons(IP_MF)))
-				header.ip6_frag.offset_flags |= htons(IP6F_MORE_FRAG);
+				header.ip6_frag.ip6f_offlg |= htons(IP6F_MORE_FRAG);
 
 			if (writev(gcfg.tun_fd, iov, 2) < 0) {
 				slog(LOG_WARNING, "error writing packet to "
@@ -495,9 +496,9 @@ static int parse_ip4(struct pkt *p)
 	}
 
 	/* Read IHL field for actual header len */
-	p->header_len = (p->ip4->ver_ihl & 0x0f) * 4;
+	p->header_len = p->ip4->ip_hl * 4;
 
-	if ((p->ip4->ver_ihl >> 4) != 4 || p->header_len < sizeof(struct ip) ||
+	if (p->ip4->ip_v != 4 || p->header_len < sizeof(struct ip) ||
 			p->data_len < p->header_len ||
 			ntohs(p->ip4->ip_len) < p->header_len ||
 			(validate_ip4_addr(&p->ip4->ip_src) == ERROR_DROP) ||
@@ -601,8 +602,8 @@ static void xlate_4to6_icmp_error(struct pkt *p)
 	if (sizeof(struct ip6_hdr) * 2 + sizeof(struct icmp6_hdr) + p_em.data_len > MTU_MIN)
 		p_em.data_len = MTU_MIN - sizeof(struct ip6_hdr) * 2 - sizeof(struct icmp6_hdr);
 
-	if (map_ip4_to_ip6(&header.ip6_em.src, &p_em.ip4->ip_src) ||
-			map_ip4_to_ip6(&header.ip6_em.dest,
+	if (map_ip4_to_ip6(&header.ip6_em.ip6_src, &p_em.ip4->ip_src) ||
+			map_ip4_to_ip6(&header.ip6_em.ip6_dst,
 					&p_em.ip4->ip_dst)) {
 		log_pkt4(LOG_OPT_DROP,p,"ICMP Failed to map em src or em dest");
 		return;
@@ -857,7 +858,8 @@ static void host_handle_icmp6(struct pkt *p)
 static void xlate_header_6to4(struct pkt *p, struct ip *ip4,
 		int payload_length)
 {
-	ip4->ver_ihl = 0x45;
+	ip4->ip_v = 4;
+	ip4->ip_hl = 5;
 	ip4->ip_tos = (ntohl(p->ip6->ip6_flow) >> 20) & 0xff;
 	ip4->ip_len = htons(sizeof(struct ip) + payload_length);
 	/* Have an IPv6 fragment header, translate to a v4 fragment */
@@ -865,7 +867,7 @@ static void xlate_header_6to4(struct pkt *p, struct ip *ip4,
 		ip4->ip_id = htons(ntohl(p->ip6_frag->ip_id) & 0xffff);
 		ip4->ip_off =
 			htons(ntohs(p->ip6_frag->offset_flags) >> 3);
-		if (p->ip6_frag->offset_flags & htons(IP6F_MORE_FRAG))
+		if (p->ip6_frag->ip6f_offlg & htons(IP6F_MORE_FRAG))
 			ip4->ip_off |= htons(IP_MF);
 		/* Always clear DF bit */
 		ip4->ip_off &= ~htons(IP_DF);
@@ -897,7 +899,7 @@ static int xlate_payload_6to4(struct pkt *p, struct ip *ip4, int em)
 	uint16_t cksum;
 
 	/* Do not adjust fragments */
-	if (p->ip6_frag && (p->ip6_frag->offset_flags & ntohs(IP6F_OFF_MASK)))
+	if (p->ip6_frag && (p->ip6_frag->ip6f_offlg & ntohs(IP6F_OFF_MASK)))
 		return ERROR_NONE;
 
 	switch (p->data_proto) {
@@ -1072,18 +1074,18 @@ static int parse_ip6(struct pkt *p,int em)
 			return ERROR_DROP;
 		}
 		p->ip6_frag = (struct ip6_frag *)p->data;
-		p->data_proto = p->ip6_frag->ip6_nxt;
+		p->data_proto = p->ip6_frag->ip6f_nxt;
 		p->data += sizeof(struct ip6_frag);
 		p->data_len -= sizeof(struct ip6_frag);
 		p->header_len += sizeof(struct ip6_frag);
 
-		if ((p->ip6_frag->offset_flags & htons(IP6F_MORE_FRAG)) &&
+		if ((p->ip6_frag->ip6f_offlg & htons(IP6F_MORE_FRAG)) &&
 				(p->data_len & 0x7)) {
 			if(!em) log_pkt6(LOG_OPT_DROP,p,"Fragment Misaligned");
 			return ERROR_DROP;
 		}
 
-		if ((uint32_t)(ntohs(p->ip6_frag->offset_flags) & IP6F_OFF_MASK) +
+		if ((uint32_t)(ntohs(p->ip6_frag->ip6f_offlg) & IP6F_OFF_MASK) +
 				p->data_len > UINT16_MAX) {
 			if(!em) log_pkt6(LOG_OPT_DROP,p,"Fragment Reassembly exceeds max size");
 			return ERROR_DROP;
@@ -1091,7 +1093,7 @@ static int parse_ip6(struct pkt *p,int em)
 	}
 
 	if (p->data_proto == IPPROTO_ICMPV6) {
-		if (p->ip6_frag && (p->ip6_frag->offset_flags &
+		if (p->ip6_frag && (p->ip6_frag->ip6f_offlg &
 					htons(IP6F_OFF_MASK | IP6F_MORE_FRAG))) {
 			if(!em) log_pkt6(LOG_OPT_DROP,p,"Fragmented ICMP");
 			return ERROR_DROP;
@@ -1232,8 +1234,8 @@ static void xlate_6to4_icmp_error(struct pkt *p)
 		return;
 	}
 
-	if (map_ip6_to_ip4(&header.ip4_em.src, &p_em.ip6->ip6_src, 0) ||
-			map_ip6_to_ip4(&header.ip4_em.dest,
+	if (map_ip6_to_ip4(&header.ip4_em.ip_src, &p_em.ip6->ip6_src, 0) ||
+			map_ip6_to_ip4(&header.ip4_em.ip_dst,
 						&p_em.ip6->ip6_dst, 0)) {
 		log_pkt6(LOG_OPT_DROP,p,"Failed to map em src or dest");
 		return;
