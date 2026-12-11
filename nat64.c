@@ -154,7 +154,7 @@ static inline uint16_t ones_add(uint16_t a, uint16_t b)
 }
 
 
-static uint16_t ip4_checksum(struct ip4 *ip4, uint32_t data_len, uint8_t proto)
+static uint16_t ip4_checksum(struct ip *ip4, uint32_t data_len, uint8_t proto)
 {
 	uint32_t sum = 0;
 	uint16_t *p;
@@ -190,7 +190,7 @@ static uint16_t ip6_checksum(struct ip6_hdr *ip6, uint32_t data_len, uint8_t pro
 	return ~sum;
 }
 
-static uint16_t convert_cksum(struct ip6_hdr *ip6, struct ip4 *ip4)
+static uint16_t convert_cksum(struct ip6_hdr *ip6, struct ip *ip4)
 {
 	uint64_t sum = 0;
 
@@ -259,8 +259,8 @@ static void host_send_icmp4_error(uint8_t type, uint8_t code, uint32_t word,
 		return;
 
 	orig_len = orig->header_len + orig->data_len;
-	if (orig_len > 576 - sizeof(struct ip4) - sizeof(struct icmp6_hdr))
-		orig_len = 576 - sizeof(struct ip4) - sizeof(struct icmp6_hdr);
+	if (orig_len > 576 - sizeof(struct ip) - sizeof(struct icmp6_hdr))
+		orig_len = 576 - sizeof(struct ip) - sizeof(struct icmp6_hdr);
 	icmp.icmp6_type = type;
 	icmp.icmp6_code = code;
 	icmp.icmp6_data32[0] = htonl(word);
@@ -375,7 +375,7 @@ static void xlate_4to6_data(struct pkt *p)
 	frag_size = gcfg.ipv6_offlink_mtu;
 	if (frag_size > gcfg.mtu)
 		frag_size = gcfg.mtu;
-	frag_size -= sizeof(struct ip6);
+	frag_size -= sizeof(struct ip6_hdr);
 
 	ret = map_ip4_to_ip6(&header.ip6.ip6_dst, &p->ip4->ip_dst);
 	if (ret == ERROR_REJECT) {
@@ -435,7 +435,7 @@ static void xlate_4to6_data(struct pkt *p)
 
 	if (no_frag_hdr) {
 		iov[0].iov_base = &header;
-		iov[0].iov_len = sizeof(struct tun_pi) + sizeof(struct ip6);
+		iov[0].iov_len = sizeof(struct tun_pi) + sizeof(struct ip6_hdr);
 		iov[1].iov_base = p->data;
 		iov[1].iov_len = p->data_len;
 
@@ -486,10 +486,10 @@ static void xlate_4to6_data(struct pkt *p)
 
 static int parse_ip4(struct pkt *p)
 {
-	p->ip4 = (struct ip4 *)(p->data);
+	p->ip4 = (struct ip *)(p->data);
 
 	/* Not long enough for IPv4 header */
-	if (p->data_len < sizeof(struct ip4)) {
+	if (p->data_len < sizeof(struct ip)) {
 		// Cannot log, since that would dereference a short buffer
 		return ERROR_DROP;
 	}
@@ -497,7 +497,7 @@ static int parse_ip4(struct pkt *p)
 	/* Read IHL field for actual header len */
 	p->header_len = (p->ip4->ver_ihl & 0x0f) * 4;
 
-	if ((p->ip4->ver_ihl >> 4) != 4 || p->header_len < sizeof(struct ip4) ||
+	if ((p->ip4->ver_ihl >> 4) != 4 || p->header_len < sizeof(struct ip) ||
 			p->data_len < p->header_len ||
 			ntohs(p->ip4->ip_len) < p->header_len ||
 			(validate_ip4_addr(&p->ip4->ip_src) == ERROR_DROP) ||
@@ -598,8 +598,8 @@ static void xlate_4to6_icmp_error(struct pkt *p)
 		return;
 	}
 
-	if (sizeof(struct ip6) * 2 + sizeof(struct icmp6_hdr) + p_em.data_len > MTU_MIN)
-		p_em.data_len = MTU_MIN - sizeof(struct ip6) * 2 - sizeof(struct icmp6_hdr);
+	if (sizeof(struct ip6_hdr) * 2 + sizeof(struct icmp6_hdr) + p_em.data_len > MTU_MIN)
+		p_em.data_len = MTU_MIN - sizeof(struct ip6_hdr) * 2 - sizeof(struct icmp6_hdr);
 
 	if (map_ip4_to_ip6(&header.ip6_em.src, &p_em.ip4->ip_src) ||
 			map_ip4_to_ip6(&header.ip6_em.dest,
@@ -823,9 +823,9 @@ static void host_send_icmp6_error(uint8_t type, uint8_t code, uint32_t word,
 	if (orig->data_proto == IPPROTO_ICMPV6 && orig->icmp->icmp6_type != ICMP6_ECHO_REQUEST)
 		return;
 
-	orig_len = sizeof(struct ip6) + orig->header_len + orig->data_len;
-	if (orig_len > MTU_MIN - sizeof(struct ip6) - sizeof(struct icmp6_hdr))
-		orig_len = MTU_MIN - sizeof(struct ip6) - sizeof(struct icmp6_hdr);
+	orig_len = sizeof(struct ip6_hdr) + orig->header_len + orig->data_len;
+	if (orig_len > MTU_MIN - sizeof(struct ip6_hdr) - sizeof(struct icmp6_hdr))
+		orig_len = MTU_MIN - sizeof(struct ip6_hdr) - sizeof(struct icmp6_hdr);
 	icmp.icmp6_type = type;
 	icmp.icmp6_code = code;
 	icmp.icmp6_data32[0] = htonl(word);
@@ -854,12 +854,12 @@ static void host_handle_icmp6(struct pkt *p)
 	}
 }
 
-static void xlate_header_6to4(struct pkt *p, struct ip4 *ip4,
+static void xlate_header_6to4(struct pkt *p, struct ip *ip4,
 		int payload_length)
 {
 	ip4->ver_ihl = 0x45;
 	ip4->ip_tos = (ntohl(p->ip6->ip6_flow) >> 20) & 0xff;
-	ip4->ip_len = htons(sizeof(struct ip4) + payload_length);
+	ip4->ip_len = htons(sizeof(struct ip) + payload_length);
 	/* Have an IPv6 fragment header, translate to a v4 fragment */
 	if (p->ip6_frag) {
 		ip4->ip_id = htons(ntohl(p->ip6_frag->ip_id) & 0xffff);
@@ -891,7 +891,7 @@ static void xlate_header_6to4(struct pkt *p, struct ip4 *ip4,
 	ip4->ip_sum = 0;
 }
 
-static int xlate_payload_6to4(struct pkt *p, struct ip4 *ip4, int em)
+static int xlate_payload_6to4(struct pkt *p, struct ip *ip4, int em)
 {
 	uint16_t *tck;
 	uint16_t cksum;
@@ -987,7 +987,7 @@ static void xlate_6to4_data(struct pkt *p)
 		return;
 	}
 
-	if (sizeof(struct ip6) + p->header_len + p->data_len > gcfg.mtu) {
+	if (sizeof(struct ip6_hdr) + p->header_len + p->data_len > gcfg.mtu) {
 		log_pkt6(LOG_OPT_ICMP,p,"Packet Too Big");
 		host_send_icmp6_error(ICMP6_PACKET_TOO_BIG, 0, gcfg.mtu, p);
 		return;
@@ -1017,11 +1017,11 @@ static int parse_ip6(struct pkt *p,int em)
 {
 	uint32_t hdr_len;
 	uint8_t seg_left = 0;
-	uint16_t seg_ptr = sizeof(struct ip6);
+	uint16_t seg_ptr = sizeof(struct ip6_hdr);
 
 	p->ip6 = (struct ip6_hdr *)(p->data);
 
-	if (p->data_len < sizeof(struct ip6)) {
+	if (p->data_len < sizeof(struct ip6_hdr)) {
 		//Cannot log this error, since we cannot safely dereference the IPs
 		return ERROR_DROP;
 	} else if((ntohl(p->ip6->ip6_flow) >> 28) != 6 ||
@@ -1035,8 +1035,8 @@ static int parse_ip6(struct pkt *p,int em)
 	}
 
 	p->data_proto = p->ip6->ip6_nxt;
-	p->data += sizeof(struct ip6);
-	p->data_len -= sizeof(struct ip6);
+	p->data += sizeof(struct ip6_hdr);
+	p->data_len -= sizeof(struct ip6_hdr);
 
 	if (p->data_len > ntohs(p->ip6->ip6_plen))
 		p->data_len = ntohs(p->ip6->ip6_plen);
@@ -1152,8 +1152,8 @@ static void xlate_6to4_icmp_error(struct pkt *p)
 		return;
 	}
 
-	if (sizeof(struct ip4) * 2 + sizeof(struct icmp6_hdr) + p_em.data_len > 576)
-		p_em.data_len = 576 - sizeof(struct ip4) * 2 -
+	if (sizeof(struct ip) * 2 + sizeof(struct icmp6_hdr) + p_em.data_len > 576)
+		p_em.data_len = 576 - sizeof(struct ip) * 2 -
 						sizeof(struct icmp6_hdr);
 
 	switch (p->icmp->icmp6_type) {
