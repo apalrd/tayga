@@ -255,7 +255,7 @@ static void host_send_icmp4_error(uint8_t type, uint8_t code, uint32_t word,
 
 	/* Don't send ICMP errors in response to ICMP messages other than
 	   echo request */
-	if (orig->data_proto == IPPROTO_ICMP && orig->icmp->type != ICMP_TYPE_ECHO_REQUEST)
+	if (orig->data_proto == IPPROTO_ICMP && orig->icmp->type != ICMP_ECHO)
 		return;
 
 	orig_len = orig->header_len + orig->data_len;
@@ -275,8 +275,8 @@ static void host_handle_icmp4(struct pkt *p)
 	p->data_len -= sizeof(struct icmp);
 
 	switch (p->icmp->type) {
-	case ICMP_TYPE_ECHO_REQUEST:
-		p->icmp->type = ICMP_TYPE_ECHO_REPLY;
+	case ICMP_ECHO:
+		p->icmp->type = ICMP_ECHOREPLY;
 		log_pkt4(LOG_OPT_SELF,p,"Echo Request");
 		host_send_icmp4(p->ip4->tos, &p->ip4->dest, &p->ip4->src,
 				p->icmp, p->data, p->data_len);
@@ -312,12 +312,12 @@ static int xlate_payload_4to6(struct pkt *p, struct ip6 *ip6, int em)
 		cksum = ip6_checksum(ip6, htons(p->ip4->length) -
 						p->header_len, IPPROTO_ICMPV6);
 		cksum = ones_add(p->icmp->cksum, cksum);
-		if (p->icmp->type == ICMP_TYPE_ECHO_REQUEST) {
-			p->icmp->type = ICMPV6_TYPE_ECHO_REQUEST;
-			p->icmp->cksum = ones_add(cksum, (uint16_t)~((ICMPV6_TYPE_ECHO_REQUEST - ICMP_TYPE_ECHO_REQUEST)<<BIG_LITTLE(8,0)));
+		if (p->icmp->type == ICMP_ECHO) {
+			p->icmp->type = ICMP6_ECHO_REQUEST;
+			p->icmp->cksum = ones_add(cksum, (uint16_t)~((ICMP6_ECHO_REQUEST - ICMP_ECHO)<<BIG_LITTLE(8,0)));
 		} else {
-			p->icmp->type = ICMPV6_TYPE_ECHO_REPLY;
-			p->icmp->cksum = ones_add(cksum, (uint16_t)~((ICMPV6_TYPE_ECHO_REPLY - ICMP_TYPE_ECHO_REPLY)<<BIG_LITTLE(8,0)));
+			p->icmp->type = ICMP6_ECHO_REPLY;
+			p->icmp->cksum = ones_add(cksum, (uint16_t)~((ICMP6_ECHO_REPLY - ICMP_ECHOREPLY)<<BIG_LITTLE(8,0)));
 		}
 		return ERROR_NONE;
 	/* UDP */
@@ -380,7 +380,7 @@ static void xlate_4to6_data(struct pkt *p)
 	ret = map_ip4_to_ip6(&header.ip6.dest, &p->ip4->dest);
 	if (ret == ERROR_REJECT) {
 		log_pkt4(LOG_OPT_REJECT,p,"Unable to map destination address");
-		host_send_icmp4_error(ICMP_TYPE_DEST_UNREACH, ICMP_CODE_UNREACH_HOST, 0, p);
+		host_send_icmp4_error(ICMP_UNREACH, ICMP_UNREACH_HOST, 0, p);
 
 		return;
 	}
@@ -392,7 +392,7 @@ static void xlate_4to6_data(struct pkt *p)
 	ret = map_ip4_to_ip6(&header.ip6.src, &p->ip4->src);
 	if (ret == ERROR_REJECT) {
 		log_pkt4(LOG_OPT_REJECT,p,"Unable to map source address");
-		host_send_icmp4_error(ICMP_TYPE_DEST_UNREACH, ICMP_CODE_UNREACH_ADMIN_HOST, 0, p);
+		host_send_icmp4_error(ICMP_UNREACH, ICMP_UNREACH_HOST_PROHIB, 0, p);
 		return;
 	}
 	else if(ret == ERROR_DROP) {
@@ -413,8 +413,8 @@ static void xlate_4to6_data(struct pkt *p)
 		if (off & IP4_F_DF) {
 			if (gcfg.mtu - MTU_ADJ < p->header_len + p->data_len) {
 				log_pkt4(LOG_OPT_ICMP,p,"Packet Too Big");
-				host_send_icmp4_error(ICMP_TYPE_DEST_UNREACH, 
-									  ICMP_CODE_UNREACH_FRAG_REQ, 
+				host_send_icmp4_error(ICMP_UNREACH, 
+									  ICMP_UNREACH_NEEDFRAG, 
 									  gcfg.mtu - MTU_ADJ, 
 									  p);
 				return;
@@ -575,9 +575,9 @@ static void xlate_4to6_icmp_error(struct pkt *p)
 	p_em.data = p->data + sizeof(struct icmp);
 	p_em.data_len = p->data_len - sizeof(struct icmp);
 
-	if (p->icmp->type == ICMP_TYPE_DEST_UNREACH ||
-		p->icmp->type == ICMP_TYPE_TIME_EXCEED || 
-		p->icmp->type == ICMP_TYPE_PARAM_PROB) {
+	if (p->icmp->type == ICMP_UNREACH ||
+		p->icmp->type == ICMP_TIMXCEED || 
+		p->icmp->type == ICMP_PARAMPROB) {
 		em_len = (ntohl(p->icmp->word) >> 14) & 0x3fc;
 		if (em_len) {
 			if (p_em.data_len < em_len) {
@@ -593,7 +593,7 @@ static void xlate_4to6_icmp_error(struct pkt *p)
 		return;
 	}
 
-	if (p_em.data_proto == IPPROTO_ICMP && p_em.icmp->type != ICMP_TYPE_ECHO_REQUEST) {
+	if (p_em.data_proto == IPPROTO_ICMP && p_em.icmp->type != ICMP_ECHO) {
 		log_pkt4(LOG_OPT_DROP,p,"ICMP Error of ICMP Error");
 		return;
 	}
@@ -612,37 +612,37 @@ static void xlate_4to6_icmp_error(struct pkt *p)
 				ntohs(p_em.ip4->length) - p_em.header_len);
 
 	switch (p->icmp->type) {
-	case ICMP_TYPE_DEST_UNREACH:
-		header.icmp.type = ICMPV6_TYPE_DEST_UNREACH;
+	case ICMP_UNREACH:
+		header.icmp.type = ICMP6_DST_UNREACH;
 		header.icmp.word = 0;
 		switch (p->icmp->code) {
-		case ICMP_CODE_UNREACH_NET:
+		case ICMP_UNREACH_NET:
 			dummy();
-		case ICMP_CODE_UNREACH_HOST:
+		case ICMP_UNREACH_HOST:
 			dummy();
-		case ICMP_CODE_UNREACH_SRC_RT:
+		case ICMP_UNREACH_SRCFAIL:
 			dummy();
-		case ICMP_CODE_UNREACH_DEST_NET:
+		case ICMP_UNREACH_NET_UNKNOWN:
 			dummy();
-		case ICMP_CODE_UNREACH_DEST_HOST:
+		case ICMP_UNREACH_HOST_UNKNOWN:
 			dummy();
-		case ICMP_CODE_UNREACH_SRC_HOST_ISO:
+		case ICMP_UNREACH_ISOLATED:
 			dummy();
-		case ICMP_CODE_UNREACH_TOS_HOST:
+		case ICMP_UNREACH_TOSHOST:
 			dummy();
-		case ICMP_CODE_UNREACH_TOS_NET:
-			header.icmp.code = ICMPV6_CODE_UNREACH_NO_ROUTE; /* No route to destination */
+		case ICMP_UNREACH_TOSNET:
+			header.icmp.code = ICMP6_DST_UNREACH_NOROUTE; /* No route to destination */
 			break;
-		case ICMP_CODE_UNREACH_PROTO:
-			header.icmp.type = ICMPV6_TYPE_PARAM_PROB;
-			header.icmp.code = ICMPV6_CODE_PARAM_NH;
+		case ICMP_UNREACH_PROTOCOL:
+			header.icmp.type = ICMP6_PARAM_PROB;
+			header.icmp.code = ICMP6_PARAMPROB_NEXTHEADER;
 			header.icmp.word = htonl(6);
 			break;
-		case ICMP_CODE_UNREACH_PORT:
-			header.icmp.code = ICMPV6_CODE_UNREACH_PORT;
+		case ICMP_UNREACH_PORT:
+			header.icmp.code = ICMP6_DST_UNREACH_NOPORT;
 			break;
-		case ICMP_CODE_UNREACH_FRAG_REQ:
-			header.icmp.type = ICMPV6_TYPE_TOO_BIG;
+		case ICMP_UNREACH_NEEDFRAG:
+			header.icmp.type = ICMP6_PACKET_TOO_BIG;
 			header.icmp.code = 0;
 			mtu = ntohl(p->icmp->word) & 0xffff;
 			if (mtu < 68)
@@ -657,14 +657,14 @@ static void xlate_4to6_icmp_error(struct pkt *p)
 			}
 			header.icmp.word = htonl(mtu);
 			break;
-		case ICMP_CODE_UNREACH_ADMIN_HOST:
+		case ICMP_UNREACH_HOST_PROHIB:
 			dummy();
-		case ICMP_CODE_UNREACH_ADMIN_NET:
+		case ICMP_UNREACH_NET_PROHIB:
 			dummy();
-		case ICMP_CODE_UNREACH_ADMIN:
+		case ICMP_UNREACH_FILTER_PROHIB:
 			dummy();
-		case ICMP_CODE_UNREACH_CUTOFF:
-			header.icmp.code = ICMPV6_CODE_UNREACH_ADMIN_PROHIBIT;
+		case ICMP_UNREACH_PRECEDENCE_CUTOFF:
+			header.icmp.code = ICMP6_DST_UNREACH_ADMIN;
 			break;
 		default:
 			sprintf(temp,"ICMP Unknown Dest Unreach Code %d",p->icmp->code);
@@ -672,13 +672,15 @@ static void xlate_4to6_icmp_error(struct pkt *p)
 			return;
 		}
 		break;
-	case ICMP_TYPE_TIME_EXCEED:
-		header.icmp.type = ICMPV6_TYPE_TIME_EXCEED;
+	case ICMP_TIMXCEED:
+		header.icmp.type = ICMP6_TIME_EXCEEDED;
 		header.icmp.code = p->icmp->code;
 		header.icmp.word = 0;
 		break;
-	case ICMP_TYPE_PARAM_PROB:
-		if (p->icmp->code != ICMP_CODE_PARAM_PTR && p->icmp->code != ICMP_CODE_PARAM_BAD_LEN) {
+	case ICMP_PARAMPROB:
+		/* 0 = Parameter Problem - Pointer Indicates Error */
+		/* 2 = Parameter Problem - Bad Length */
+		if (p->icmp->code != 0 && p->icmp->code != 2) {
 			log_pkt4(LOG_OPT_DROP,p,"Parameter Problem Invalid Code");
 			return;
 		}
@@ -692,8 +694,8 @@ static void xlate_4to6_icmp_error(struct pkt *p)
 			log_pkt4(LOG_OPT_DROP,p,"Parameter Problem Not Translatable");
 			return;
 		}
-		header.icmp.type = ICMPV6_TYPE_PARAM_PROB;
-		header.icmp.code = ICMPV6_CODE_PARAM_HDR;
+		header.icmp.type = ICMP6_PARAM_PROB;
+		header.icmp.code = ICMP6_PARAMPROB_HEADER;
 		header.icmp.word = htonl(new_ptr_tbl[old_ptr]);
 		break;
 	default:
@@ -763,17 +765,17 @@ void handle_ip4(struct pkt *p)
 			host_handle_icmp4(p);
 		else {
 			log_pkt4(LOG_OPT_SELF | LOG_OPT_REJECT,p,"Self-Assigned Packet w/ Invalid Proto");
-			host_send_icmp4_error(ICMP_TYPE_DEST_UNREACH, ICMP_CODE_UNREACH_PROTO, 0, p);
+			host_send_icmp4_error(ICMP_UNREACH, ICMP_UNREACH_PROTOCOL, 0, p);
 		}
 	} else {
 		/* Time Exceeded*/
 		if (p->ip4->ttl == 1) {
 			log_pkt4(LOG_OPT_ICMP,p,"Time Exceeded");
-			host_send_icmp4_error(ICMP_TYPE_TIME_EXCEED, ICMP_CODE_EXCEED_TTL, 0, p);
+			host_send_icmp4_error(ICMP_TIMXCEED, ICMP_TIMXCEED_INTRANS, 0, p);
 			return;
 		}
-		if (p->data_proto != IPPROTO_ICMP || p->icmp->type == ICMP_TYPE_ECHO_REQUEST ||
-				p->icmp->type == ICMP_TYPE_ECHO_REPLY)
+		if (p->data_proto != IPPROTO_ICMP || p->icmp->type == ICMP_ECHO ||
+				p->icmp->type == ICMP_ECHOREPLY)
 			xlate_4to6_data(p);
 		else
 			xlate_4to6_icmp_error(p);
@@ -818,7 +820,7 @@ static void host_send_icmp6_error(uint8_t type, uint8_t code, uint32_t word,
 
 	/* Don't send ICMP errors in response to ICMP messages other than
 	   echo request */
-	if (orig->data_proto == IPPROTO_ICMPV6 && orig->icmp->type != ICMPV6_TYPE_ECHO_REQUEST)
+	if (orig->data_proto == IPPROTO_ICMPV6 && orig->icmp->type != ICMP6_ECHO_REQUEST)
 		return;
 
 	orig_len = sizeof(struct ip6) + orig->header_len + orig->data_len;
@@ -838,8 +840,8 @@ static void host_handle_icmp6(struct pkt *p)
 	p->data_len -= sizeof(struct icmp);
 
 	switch (p->icmp->type) {
-	case ICMPV6_TYPE_ECHO_REQUEST:
-		p->icmp->type = ICMPV6_TYPE_ECHO_REPLY;
+	case ICMP6_ECHO_REQUEST:
+		p->icmp->type = ICMP6_ECHO_REPLY;
 		log_pkt6(LOG_OPT_SELF,p,"Echo Request");
 		host_send_icmp6((ntohl(p->ip6->ver_tc_fl) >> 20) & 0xff,
 				&p->ip6->dest, &p->ip6->src,
@@ -904,12 +906,12 @@ static int xlate_payload_6to4(struct pkt *p, struct ip4 *ip4, int em)
 		cksum = ~ip6_checksum(p->ip6, htons(p->ip6->payload_length) -
 							p->header_len, IPPROTO_ICMPV6);
 		cksum = ones_add(p->icmp->cksum, cksum);
-		if (p->icmp->type == ICMPV6_TYPE_ECHO_REQUEST) {
-			p->icmp->type = ICMP_TYPE_ECHO_REQUEST;
-			p->icmp->cksum = ones_add(cksum, (ICMPV6_TYPE_ECHO_REQUEST - ICMP_TYPE_ECHO_REQUEST)<<BIG_LITTLE(8,0));
+		if (p->icmp->type == ICMP6_ECHO_REQUEST) {
+			p->icmp->type = ICMP_ECHO;
+			p->icmp->cksum = ones_add(cksum, (ICMP6_ECHO_REQUEST - ICMP_ECHO)<<BIG_LITTLE(8,0));
 		} else {
-			p->icmp->type = ICMP_TYPE_ECHO_REPLY;
-			p->icmp->cksum = ones_add(cksum, (ICMPV6_TYPE_ECHO_REPLY - ICMP_TYPE_ECHO_REPLY)<<BIG_LITTLE(8,0));
+			p->icmp->type = ICMP_ECHOREPLY;
+			p->icmp->cksum = ones_add(cksum, (ICMP6_ECHO_REPLY - ICMP_ECHOREPLY)<<BIG_LITTLE(8,0));
 		}
 		return ERROR_NONE;
 	/* UDP */
@@ -964,7 +966,7 @@ static void xlate_6to4_data(struct pkt *p)
 	ret = map_ip6_to_ip4(&header.ip4.dest, &p->ip6->dest, 0);
 	if (ret == ERROR_REJECT) {
 		log_pkt6(LOG_OPT_REJECT,p,"Failed to map dest addr");
-		host_send_icmp6_error(ICMPV6_TYPE_DEST_UNREACH, ICMPV6_CODE_UNREACH_NO_ROUTE, 0, p);
+		host_send_icmp6_error(ICMP6_DST_UNREACH, ICMP6_DST_UNREACH_NOROUTE, 0, p);
 		return;
 	}
 	else if (ret == ERROR_DROP){
@@ -976,7 +978,7 @@ static void xlate_6to4_data(struct pkt *p)
 	ret = map_ip6_to_ip4(&header.ip4.src, &p->ip6->src, 1);
 	if (ret == ERROR_REJECT) {
 		log_pkt6(LOG_OPT_REJECT,p,"Failed to map src addr");
-		host_send_icmp6_error(ICMPV6_TYPE_DEST_UNREACH, ICMPV6_CODE_UNREACH_SRC_ADDR_POLICY, 0, p);
+		host_send_icmp6_error(ICMP6_DST_UNREACH, ICMP6_DST_UNREACH_POLICY, 0, p);
 		return;
 	}
 	else if (ret == ERROR_DROP){
@@ -987,7 +989,7 @@ static void xlate_6to4_data(struct pkt *p)
 
 	if (sizeof(struct ip6) + p->header_len + p->data_len > gcfg.mtu) {
 		log_pkt6(LOG_OPT_ICMP,p,"Packet Too Big");
-		host_send_icmp6_error(ICMPV6_TYPE_TOO_BIG, ICMPV6_CODE_EXCEED_TTL, gcfg.mtu, p);
+		host_send_icmp6_error(ICMP6_PACKET_TOO_BIG, 0, gcfg.mtu, p);
 		return;
 	}
 
@@ -1110,7 +1112,7 @@ static int parse_ip6(struct pkt *p,int em)
 	if(seg_left && !em) {
 		seg_ptr += 4;
 		log_pkt6(LOG_OPT_REJECT,p,"Routing Header with Segments Left");
-		host_send_icmp6_error(ICMPV6_TYPE_PARAM_PROB, ICMPV6_CODE_UNREACH_NO_ROUTE, seg_ptr, p);
+		host_send_icmp6_error(ICMP6_PARAM_PROB, ICMP6_DST_UNREACH_NOROUTE, seg_ptr, p);
 		return ERROR_DROP;
 	}
 
@@ -1129,7 +1131,7 @@ static void xlate_6to4_icmp_error(struct pkt *p)
 	p_em.data = p->data + sizeof(struct icmp);
 	p_em.data_len = p->data_len - sizeof(struct icmp);
 
-	if (p->icmp->type == ICMPV6_TYPE_DEST_UNREACH || p->icmp->type == ICMPV6_TYPE_TIME_EXCEED) {
+	if (p->icmp->type == ICMP6_DST_UNREACH || p->icmp->type == ICMP6_TIME_EXCEEDED) {
 		em_len = (ntohl(p->icmp->word) >> 21) & 0x7f8;
 		if (em_len) {
 			if (p_em.data_len < em_len) {
@@ -1145,7 +1147,7 @@ static void xlate_6to4_icmp_error(struct pkt *p)
 		return;
 	}
 
-	if (p_em.data_proto == IPPROTO_ICMPV6 && p_em.icmp->type != ICMPV6_TYPE_ECHO_REQUEST) {
+	if (p_em.data_proto == IPPROTO_ICMPV6 && p_em.icmp->type != ICMP6_ECHO_REQUEST) {
 		log_pkt6(LOG_OPT_DROP,p,"ICMP Error with ICMP Error");
 		return;
 	}
@@ -1155,30 +1157,30 @@ static void xlate_6to4_icmp_error(struct pkt *p)
 						sizeof(struct icmp);
 
 	switch (p->icmp->type) {
-	case ICMPV6_TYPE_DEST_UNREACH:
-		header.icmp.type = ICMP_TYPE_DEST_UNREACH;
+	case ICMP6_DST_UNREACH:
+		header.icmp.type = ICMP_UNREACH;
 		header.icmp.word = 0;
 		switch (p->icmp->code) {
-		case ICMPV6_CODE_UNREACH_NO_ROUTE:
+		case ICMP6_DST_UNREACH_NOROUTE:
 		dummy();
-		case ICMPV6_CODE_UNREACH_BEYOND_SCOPE:
+		case ICMP6_DST_UNREACH_BEYONDSCOPE:
 		dummy();
-		case ICMPV6_CODE_UNREACH_ADDR:
-			header.icmp.code = ICMP_CODE_UNREACH_HOST;
+		case ICMP6_DST_UNREACH_ADDR:
+			header.icmp.code = ICMP_UNREACH_HOST;
 			break;
-		case ICMPV6_CODE_UNREACH_ADMIN_PROHIBIT:
-			header.icmp.code = ICMP_CODE_UNREACH_ADMIN_HOST;
+		case ICMP6_DST_UNREACH_ADMIN:
+			header.icmp.code = ICMP_UNREACH_HOST_PROHIB;
 			break;
-		case ICMPV6_CODE_UNREACH_PORT:
-			header.icmp.code = ICMP_CODE_UNREACH_PORT;
+		case ICMP6_DST_UNREACH_NOPORT:
+			header.icmp.code = ICMP_UNREACH_PORT;
 			break;
 		default:
 			return;
 		}
 		break;
-	case ICMPV6_TYPE_TOO_BIG:
-		header.icmp.type = ICMP_TYPE_DEST_UNREACH;
-		header.icmp.code = ICMP_CODE_UNREACH_FRAG_REQ;
+	case ICMP6_PACKET_TOO_BIG:
+		header.icmp.type = ICMP_UNREACH;
+		header.icmp.code = ICMP_UNREACH_NEEDFRAG;
 		mtu = ntohl(p->icmp->word);
 		if (mtu < 68) {
 			log_pkt6(LOG_OPT_DROP,p,"No MTU in Packet Too Big");
@@ -1189,13 +1191,13 @@ static void xlate_6to4_icmp_error(struct pkt *p)
 		mtu -= MTU_ADJ;
 		header.icmp.word = htonl(mtu);
 		break;
-	case ICMPV6_TYPE_TIME_EXCEED:
-		header.icmp.type = ICMP_TYPE_TIME_EXCEED;
+	case ICMP6_TIME_EXCEEDED:
+		header.icmp.type = ICMP_TIMXCEED;
 		header.icmp.code = p->icmp->code;
 		header.icmp.word = 0;
 		break;
-	case ICMPV6_TYPE_PARAM_PROB:
-		if (p->icmp->code == ICMPV6_CODE_PARAM_HDR) {
+	case ICMP6_PARAM_PROB:
+		if (p->icmp->code == ICMP6_PARAMPROB_HEADER) {
 			static const int32_t new_ptr_tbl[] = {0,1,-1,-1,2,2,9,8};
 			int32_t old_ptr = ntohl(p->icmp->word);
 			int32_t new_ptr;
@@ -1213,13 +1215,13 @@ static void xlate_6to4_icmp_error(struct pkt *p)
 				log_pkt6(LOG_OPT_DROP,p,"Parameter Problem Not Translatable");
 				return;
 			}
-			header.icmp.type = ICMP_TYPE_PARAM_PROB;
+			header.icmp.type = ICMP_PARAMPROB;
 			header.icmp.code = ICMP_CODE_PARAM_PTR;
 			header.icmp.word = (htonl(new_ptr << 24));
 			break;
-		} else if (p->icmp->code == ICMPV6_CODE_PARAM_NH) {
-			header.icmp.type = ICMP_TYPE_DEST_UNREACH;
-			header.icmp.code = ICMP_CODE_UNREACH_PROTO;
+		} else if (p->icmp->code == ICMP6_PARAMPROB_NEXTHEADER) {
+			header.icmp.type = ICMP_UNREACH;
+			header.icmp.code = ICMP_UNREACH_PROTOCOL;
 			header.icmp.word = 0;
 			break;
 		}
@@ -1305,18 +1307,18 @@ void handle_ip6(struct pkt *p)
 			host_handle_icmp6(p);
 		else {
 			log_pkt6(LOG_OPT_SELF | LOG_OPT_REJECT,p,"Unknown protocol to self");
-			host_send_icmp6_error(ICMPV6_TYPE_PARAM_PROB, ICMPV6_CODE_PARAM_NH, 6, p);
+			host_send_icmp6_error(ICMP6_PARAM_PROB, ICMP6_PARAMPROB_NEXTHEADER, 6, p);
 		}
 	} else {
 		if (p->ip6->hop_limit == 1) {
 			log_pkt6(LOG_OPT_ICMP,p,"Time Exceeded");
-			host_send_icmp6_error(ICMPV6_TYPE_TIME_EXCEED, ICMPV6_CODE_EXCEED_TTL, 0, p);
+			host_send_icmp6_error(ICMP6_TIME_EXCEEDED, ICMP6_TIME_EXCEED_TRANSIT, 0, p);
 			return;
 		}
 
 		if (p->data_proto != IPPROTO_ICMPV6 || 
-			p->icmp->type == ICMPV6_TYPE_ECHO_REQUEST ||
-			p->icmp->type == ICMPV6_TYPE_ECHO_REPLY)
+			p->icmp->type == ICMP6_ECHO_REQUEST ||
+			p->icmp->type == ICMP6_ECHO_REPLY)
 			xlate_6to4_data(p);
 		else
 			xlate_6to4_icmp_error(p);

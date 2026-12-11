@@ -41,6 +41,8 @@
 #include <pthread.h>
 #include "version.h"
 #include <net/if.h>
+#include <netinet/ip_icmp.h>
+#include <netinet/icmp6.h>
 #if defined(__linux__)
 #include <linux/if_tun.h>
 #include <linux/if_ether.h>
@@ -53,7 +55,6 @@
 #error "Could not find headers for platform"
 #endif
 #include "list.h"
-#include "icmp.h"
 
 #ifdef COVERAGE_TESTING
 //for coverage testing
