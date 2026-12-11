@@ -314,7 +314,7 @@ static int xlate_payload_4to6(struct pkt *p, struct ip6 *ip6, int em)
 		cksum = ones_add(p->icmp->cksum, cksum);
 		if (p->icmp->type == ICMP_TYPE_ECHO_REQUEST) {
 			p->icmp->type = ICMPV6_TYPE_ECHO_REQUEST;
-			p->icmp->cksum = ones_add(cksum, (uint16_t)~((ICMPV6_TYPE_ECHO_REPLY - ICMP_TYPE_ECHO_REQUEST)<<BIG_LITTLE(8,0)));
+			p->icmp->cksum = ones_add(cksum, (uint16_t)~((ICMPV6_TYPE_ECHO_REQUEST - ICMP_TYPE_ECHO_REQUEST)<<BIG_LITTLE(8,0)));
 		} else {
 			p->icmp->type = ICMPV6_TYPE_ECHO_REPLY;
 			p->icmp->cksum = ones_add(cksum, (uint16_t)~((ICMPV6_TYPE_ECHO_REPLY - ICMP_TYPE_ECHO_REPLY)<<BIG_LITTLE(8,0)));
