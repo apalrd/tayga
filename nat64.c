@@ -472,7 +472,7 @@ static void xlate_4to6_data(struct pkt *p)
 
 			if (p->data_len || (p->ip4->ip_off &
 							htons(IP_MF)))
-				header.ip6_frag.ip6f_offlg |= htons(IP6F_MORE_FRAG);
+				header.ip6_frag.ip6f_offlg |= IP6F_MORE_FRAG;
 
 			if (writev(gcfg.tun_fd, iov, 2) < 0) {
 				slog(LOG_WARNING, "error writing packet to "
@@ -866,7 +866,7 @@ static void xlate_header_6to4(struct pkt *p, struct ip *ip4,
 		ip4->ip_id = htons(ntohl(p->ip6_frag->ip6f_ident) & 0xffff);
 		ip4->ip_off =
 			htons(ntohs(p->ip6_frag->ip6f_offlg) >> 3);
-		if (p->ip6_frag->ip6f_offlg & htons(IP6F_MORE_FRAG))
+		if (p->ip6_frag->ip6f_offlg & IP6F_MORE_FRAG)
 			ip4->ip_off |= htons(IP_MF);
 		/* Always clear DF bit */
 		ip4->ip_off &= ~htons(IP_DF);
@@ -898,7 +898,7 @@ static int xlate_payload_6to4(struct pkt *p, struct ip *ip4, int em)
 	uint16_t cksum;
 
 	/* Do not adjust fragments */
-	if (p->ip6_frag && (p->ip6_frag->ip6f_offlg & ntohs(IP6F_OFF_MASK)))
+	if (p->ip6_frag && (p->ip6_frag->ip6f_offlg & IP6F_OFF_MASK))
 		return ERROR_NONE;
 
 	switch (p->data_proto) {
@@ -1078,13 +1078,13 @@ static int parse_ip6(struct pkt *p,int em)
 		p->data_len -= sizeof(struct ip6_frag);
 		p->header_len += sizeof(struct ip6_frag);
 
-		if ((p->ip6_frag->ip6f_offlg & htons(IP6F_MORE_FRAG)) &&
+		if ((p->ip6_frag->ip6f_offlg & IP6F_MORE_FRAG) &&
 				(p->data_len & 0x7)) {
 			if(!em) log_pkt6(LOG_OPT_DROP,p,"Fragment Misaligned");
 			return ERROR_DROP;
 		}
 
-		if ((uint32_t)(ntohs(p->ip6_frag->ip6f_offlg) & IP6F_OFF_MASK) +
+		if ((uint32_t)(p->ip6_frag->ip6f_offlg & IP6F_OFF_MASK) +
 				p->data_len > IP_MAXPACKET) {
 			if(!em) log_pkt6(LOG_OPT_DROP,p,"Fragment Reassembly exceeds max size");
 			return ERROR_DROP;
@@ -1092,8 +1092,7 @@ static int parse_ip6(struct pkt *p,int em)
 	}
 
 	if (p->data_proto == IPPROTO_ICMPV6) {
-		if (p->ip6_frag && (p->ip6_frag->ip6f_offlg &
-					htons(IP6F_OFF_MASK | IP6F_MORE_FRAG))) {
+		if (p->ip6_frag && (p->ip6_frag->ip6f_offlg & (IP6F_OFF_MASK | IP6F_MORE_FRAG))) {
 			if(!em) log_pkt6(LOG_OPT_DROP,p,"Fragmented ICMP");
 			return ERROR_DROP;
 		}
