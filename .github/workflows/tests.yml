@@ -80,7 +80,7 @@ jobs:
         run: sudo make integration
       - name: run test
         if: ${{ matrix.big_endian }}
-        run: QEMU_LD_PREFIX=/usr/s390x-linux-gnu sudo -E make integration
+        run: sudo QEMU_LD_PREFIX=/usr/s390x-linux-gnu make integration
 
       # This is the same for both cases
       - uses: actions/upload-artifact@v4
