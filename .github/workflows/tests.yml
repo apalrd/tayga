@@ -51,11 +51,12 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y gcc-s390x-linux-gnu libc6-dev-s390x-cross \
-            qemu-user-static binfmt-support
+            qemu-user-binfmt
           # make sure the s390x handler is registered with the kernel
-          sudo update-binfmts --enable qemu-s390x || true
-          test -e /proc/sys/fs/binfmt_misc/qemu-s390x
-          cat /proc/sys/fs/binfmt_misc/qemu-s390x
+          if [ ! -e /proc/sys/fs/binfmt_misc/qemu-s390x ]; then
+            sudo systemctl restart systemd-binfmt || true
+          fi
+          ls /proc/sys/fs/binfmt_misc/
       - name: run build (s390x, static)
         if: ${{ matrix.big_endian }}
         # static so qemu-user needs no s390x sysroot/ld.so
