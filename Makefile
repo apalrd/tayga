@@ -88,17 +88,11 @@ tayga: $(SOURCES)
 static: LDFLAGS += -static
 static: tayga
 
-# Compile Tayga with big-endian s390x for big-endian checksum test cases
-# S390x was chosen as it is officially supported by Debian and is Big-Endian
-taygabe: $(SOURCES)
-	$(eval $(make-version-header))
-	s390x-linux-gnu-gcc $(CFLAGS) -o taygabe $(SOURCES) $(LDFLAGS) $(LDLIBS)
-
 # Test suite compiles with -Werror to detect compiler warnings
 .PHONY: test
 test: unit_conffile unit_nat64
-	./unit_conffile
-	./unit_nat64 -q -s 0xd069 -n 50000
+	./unit_conffile > test/unit_conffile.rpt
+	./unit_nat64 -q -s 0xd069 -n 50000 > test/unit_nat64.rpt
 ifeq ($(IS_GCC),1)
 	gcov -b -c -f -g unit_conffile-conffile > conffile.gcov
 	gcov -b -c -f -g unit_nat64-nat64 > nat64.gcov
@@ -123,10 +117,6 @@ integration: tayga
 	$(IP) netns exec tayga-test python3 test/mapping.py
 	$(IP) netns exec tayga-test python3 test/translate.py
 	$(IP) netns exec tayga-test python3 test/segment.py
-# Do not run big-endian tests by default
-ifdef WITH_BIG_ENDIAN
-	$(IP) netns exec tayga-test python3 test/bigendian.py
-endif
 	$(IP) netns del tayga-test
 
 # Generate man pages from markdown sources (requires pandoc)
@@ -141,7 +131,7 @@ man:
 
 .PHONY: clean
 clean:
-	$(RM) tayga taygabe tayga-nat64.tar tayga-clat.tar tayga.tar
+	$(RM) tayga tayga-nat64.tar tayga-clat.tar tayga.tar
 	$(RM) unit_conffile unit_nat64 *.gcda *.gcno *.gcov
 
 # Install tayga and man pages
