@@ -51,7 +51,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y gcc-s390x-linux-gnu libc6-dev-s390x-cross \
-            qemu-user-binfmt
+            qemu-user-binfmt libc6-s390x-cross
           # make sure the s390x handler is registered with the kernel
           if [ ! -e /proc/sys/fs/binfmt_misc/qemu-s390x ]; then
             sudo systemctl restart systemd-binfmt || true
@@ -59,8 +59,7 @@ jobs:
           ls /proc/sys/fs/binfmt_misc/
       - name: run build (s390x, static)
         if: ${{ matrix.big_endian }}
-        # static so qemu-user needs no s390x sysroot/ld.so
-        run: make static CC=s390x-linux-gnu-gcc
+        run: make CC=s390x-linux-gnu-gcc
       - name: verify tayga is a big-endian s390x binary
         if: ${{ matrix.big_endian }}
         run: |
@@ -70,12 +69,21 @@ jobs:
           ./tayga --version || true
       - name: run unit test (s390x, static)
         if: ${{ matrix.big_endian }}
-        # static also
-        run: make test CC=s390x-linux-gnu-gcc LDFLAGS+="-static"  
+        run: QEMU_LD_PREFIX=/usr/s390x-linux-gnu make test CC=s390x-linux-gnu-gcc
+
+      # This is the same for both cases 
       - name: install deps
         run: sudo apt-get install -y python3-pyroute2 python3-scapy
+
+      # BE and non-BE versions
       - name: run test
+        if: ${{ !matrix.big_endian }}
         run: sudo make integration
+      - name: run test
+        if: ${{ matrix.big_endian }}
+        run: QEMU_LD_PREFIX=/usr/s390x-linux-gnu sudo -E make integration
+
+      # This is the same for both cases
       - uses: actions/upload-artifact@v4
         with:
           name: results-${{ matrix.arch }}
