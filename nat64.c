@@ -307,7 +307,7 @@ static int xlate_payload_4to6(struct pkt *p, struct ip6 *ip6, int em)
 
 	switch (p->data_proto) {
 	/* ICMPv4 */
-	case 1:
+	case IPPROTO_ICMP:
 		cksum = ip6_checksum(ip6, htons(p->ip4->length) -
 						p->header_len, 58);
 		cksum = ones_add(p->icmp->cksum, cksum);
@@ -320,7 +320,7 @@ static int xlate_payload_4to6(struct pkt *p, struct ip6 *ip6, int em)
 		}
 		return ERROR_NONE;
 	/* UDP */
-	case 17:
+	case IPPROTO_UDP:
 		if (p->data_len < 8) {
 			if (!em) log_pkt4(LOG_OPT_DROP,p,"Insufficient payload length for UDP Header");
 			return ERROR_DROP;
@@ -346,7 +346,7 @@ static int xlate_payload_4to6(struct pkt *p, struct ip6 *ip6, int em)
 		}
 		break;
 	/* TCP */
-	case 6:
+	case IPPROTO_TCP:
 		if (p->data_len < 20) {
 			if (!em) log_pkt4(LOG_OPT_DROP,p,"Insufficient payload length for TCP Header");
 			return ERROR_DROP;
@@ -895,7 +895,7 @@ static int xlate_payload_6to4(struct pkt *p, struct ip4 *ip4, int em)
 
 	switch (p->data_proto) {
 	/* ICMPv6 */
-	case 58:
+	case IPPROTO_ICMPV6:
 		cksum = ~ip6_checksum(p->ip6, htons(p->ip6->payload_length) -
 							p->header_len, 58);
 		cksum = ones_add(p->icmp->cksum, cksum);
@@ -908,7 +908,7 @@ static int xlate_payload_6to4(struct pkt *p, struct ip4 *ip4, int em)
 		}
 		return ERROR_NONE;
 	/* UDP */
-	case 17:
+	case IPPROTO_UDP:
 		if (p->data_len < 8) {
 			if(!em) log_pkt6(LOG_OPT_DROP,p,"Insufficient UDP Header Length");
 			return ERROR_DROP;
@@ -934,7 +934,7 @@ static int xlate_payload_6to4(struct pkt *p, struct ip4 *ip4, int em)
 		}
 		break;
 	/* TCP */
-	case 6:
+	case IPPROTO_TCP:
 		if (p->data_len < 20) {
 			if(!em) log_pkt6(LOG_OPT_DROP,p,"Insufficient TCP Header Length");
 			return ERROR_DROP;
@@ -1034,8 +1034,9 @@ static int parse_ip6(struct pkt *p,int em)
 	if (p->data_len > ntohs(p->ip6->payload_length))
 		p->data_len = ntohs(p->ip6->payload_length);
 
-	while (p->data_proto == 0 || p->data_proto == 43 ||
-			p->data_proto == 60) {
+	while (p->data_proto == IPPROTO_HOPOPTS || 
+		   p->data_proto == IPPROTO_ROUTING ||
+		   p->data_proto == IPPROTO_DSTOPTS) {
 		if (p->data_len < 2) {
 			if(!em) log_pkt6(LOG_OPT_DROP,p,"Extension Header Invalid Length");
 			return ERROR_DROP;
