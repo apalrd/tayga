@@ -222,7 +222,7 @@ static void gen_l4(struct w *w, int fam, uint8_t proto,
     int alen = fam == 4 ? 4 : 16;
 
     switch (proto) {
-    case 1: case 58: {
+    case IPPROTO_ICMP: case IPPROTO_ICMPV6: {
         static const uint8_t t4[] = {0, 8, 3, 3, 3, 11, 12, 4, 5, 13, 9, 18};
         static const uint8_t t6[] = {128, 129, 1, 1, 2, 3, 4, 4, 133, 135, 137, 0, 255};
         uint8_t type = chance(90) ? (fam == 4 ? PICK(t4) : PICK(t6)) : (uint8_t)rnd();
@@ -243,7 +243,7 @@ static void gen_l4(struct w *w, int fam, uint8_t proto,
         else { w32(w, rnd()); wrand(w, rndn(32)); }
         break;
     }
-    case 17: {
+    case IPPROTO_UDP: {
         size_t n = chance(5) ? rndn(1500) : rndn(100);
         w16(w, rnd()); w16(w, rnd());
         w16(w, good ? (uint32_t)(8 + n) : rnd());
@@ -251,7 +251,7 @@ static void gen_l4(struct w *w, int fam, uint8_t proto,
         wrand(w, n);
         break;
     }
-    case 6: {
+    case IPPROTO_TCP: {
         w16(w, rnd()); w16(w, rnd()); w32(w, rnd()); w32(w, rnd());
         w8(w, good ? 0x50 : rnd()); w8(w, rnd()); w16(w, rnd());
         w16(w, 0); w16(w, rnd());
