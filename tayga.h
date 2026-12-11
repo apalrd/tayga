@@ -166,16 +166,6 @@ static_assert(sizeof(struct ip6_frag) == 8,"Struct ip6_frag must be 8 bytes long
 #define IP6_F_MF	0x0001
 #define IP6_F_MASK	0xfff8
 
-struct icmp {
-	uint8_t type;
-	uint8_t code;
-	uint16_t cksum;
-	uint32_t word;
-};
-
-static_assert(alignof(struct icmp) <= 4,"Struct ICMP must be 4-byte aligned");
-static_assert(sizeof(struct icmp) == 8,"Struct ICMP must be 8 bytes long");
-
 #define	WKPF	(htonl(0x0064ff9b))
 
 /* Adjusting the MTU by 20 does not leave room for the IP6 fragmentation
@@ -199,7 +189,7 @@ struct pkt {
 	struct ip4 *ip4;
 	struct ip6 *ip6;
 	struct ip6_frag *ip6_frag;
-	struct icmp *icmp;
+	struct icmp6_hdr *icmp; /* Same header used for both IPv4 and IPv6 */
 	uint8_t data_proto;
 	uint8_t *data;
 	uint32_t data_len;
