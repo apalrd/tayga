@@ -89,6 +89,15 @@ struct tun_pi {
 #define	TUN_GET_PROTO(_pi)			ntohl((_pi)->proto)
 #endif
 
+/* Definitions which some platforms (cough glibc) lack but some include */
+#ifndef ICMP6_DST_UNREACH_POLICY
+#define ICMP6_DST_UNREACH_POLICY 5
+#endif
+
+#ifndef ICMP_PARAMPROB_ERRATPTR
+#define ICMP_PARAMPROB_ERRATPTR 0
+#endif
+
 /* Configuration knobs */
 
 /* Number of seconds of silence before a map ages out of the cache */
