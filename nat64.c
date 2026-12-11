@@ -157,8 +157,6 @@ static inline uint16_t ones_add(uint16_t a, uint16_t b)
 static uint16_t ip4_checksum(struct ip *ip4, uint32_t data_len, uint8_t proto)
 {
 	uint32_t sum = 0;
-	uint16_t *p;
-	int i;
 
 	sum += (ip4->ip_src.s_addr & 0xffff) + (ip4->ip_src.s_addr >> 16);
 	sum += (ip4->ip_dst.s_addr & 0xffff) + (ip4->ip_dst.s_addr >> 16);
