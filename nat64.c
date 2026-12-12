@@ -17,6 +17,7 @@
  */
 
 #include "tayga.h"
+#include <netinet/udp.h>
 
 /* Protocol headers */
 struct ip6_data {
@@ -296,6 +297,34 @@ static void xlate_header_4to6(struct pkt *p, struct ip6_hdr *ip6,
 	ip6->ip6_hlim = p->ip4->ip_ttl;
 }
 
+/* The caller has checked that the UDP header is present. */
+static int calc_udp_checksum_4to6(struct pkt *p, struct ip6_hdr *ip6, int em)
+{
+	struct udphdr *udp = (struct udphdr *)p->data;
+	uint16_t len = ntohs(udp->uh_ulen);
+	uint16_t cksum;
+
+	/* Without reassembly we cannot checksum a first fragment (RFC 7915 4.5). */
+	if ((p->ip4->ip_off & htons(IP_MF)) ||
+			len < sizeof(*udp) || len > p->data_len) {
+		/* An ICMP error may legitimately quote only the UDP header. */
+		if (em)
+			return ERROR_NONE;
+		if (gcfg.log_opts & LOG_OPT_DROP) {
+			char msg[80];
+			snprintf(msg, sizeof(msg), "Incomplete UDP datagram (ports %u -> %u)",
+					ntohs(udp->uh_sport), ntohs(udp->uh_dport));
+			log_pkt4(LOG_OPT_DROP, p, msg);
+		}
+		return ERROR_DROP;
+	}
+
+	/* Use the UDP length for both the data and the IPv6 pseudo-header. */
+	cksum = ones_add(ip_checksum(udp, len), ip6_checksum(ip6, len, IPPROTO_UDP));
+	udp->uh_sum = cksum ? cksum : UINT16_MAX;
+	return ERROR_NONE;
+}
+
 static int xlate_payload_4to6(struct pkt *p, struct ip6_hdr *ip6, int em)
 {
 	uint16_t *tck;
@@ -338,10 +367,7 @@ static int xlate_payload_4to6(struct pkt *p, struct ip6_hdr *ip6, int em)
 				/* Ignore the lack of checksum and forward anyway */
 				return ERROR_NONE;
 			case UDP_CKSUM_CALC:
-				/* Calculate a real UDP checksum, now */
-				*tck = ones_add(ip_checksum(p->data,p->data_len), /* Body */
-								ip6_checksum(ip6,p->data_len,IPPROTO_UDP));/* IP6 header */
-				return ERROR_NONE;
+				return calc_udp_checksum_4to6(p, ip6, em);
 			}
 		}
 		break;
@@ -359,6 +385,9 @@ static int xlate_payload_4to6(struct pkt *p, struct ip6_hdr *ip6, int em)
 	}
 	/* Calculate checksum adjustment */
 	*tck = ones_add(*tck, ~convert_cksum(ip6, p->ip4));
+	/* A computed UDP checksum of zero is transmitted as all ones (RFC 8200 8.1). */
+	if (p->data_proto == IPPROTO_UDP && !*tck)
+		*tck = UINT16_MAX;
 	return ERROR_NONE;
 }
 

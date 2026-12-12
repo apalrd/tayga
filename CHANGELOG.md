@@ -27,6 +27,9 @@ The format of this file is based on [Keep a Changelog][keepachangelog].
 
 - Fixed IPv4 UDP pseudo-checksum calculation.
 - Fixed IP checksum calculation on big-endian architectures.
+- Fixed IPv4-to-IPv6 UDP checksum calculation for datagrams with trailing
+  bytes or a computed checksum of zero. In `calc` mode, Tayga now drops
+  incomplete datagrams that need a checksum.
 
 ## [0.9.6] - 2026-01-02
 
