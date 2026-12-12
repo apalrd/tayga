@@ -1267,11 +1267,47 @@ def sec_4_5():
     expect_csum = 11904 #manually calculated
     test.send_and_check(expect_ref,ip6_val, "UDP Header w/ checksum")
     
+    # For this payload the IPv6 UDP checksum is zero before wire encoding.
+    ip4 = IP(src=str(test.public_ipv4), dst=str(test.public_ipv6_xlate))
+    ip6 = IPv6(src=str(expect_sa), dst=str(expect_da))
+    udp = UDP(sport=666, dport=667)
+    missing = UDP(sport=666, dport=667, chksum=0)
+    balance = IPv6(bytes(ip6 / udp / Raw(bytes(2))))[UDP].chksum
+    data = Raw(balance.to_bytes(2, "big"))
+    checked = IP(bytes(ip4 / udp / data))
+    first = ip4.copy()
+    first.flags = "MF"
+
+    def check_payload(packet, expected, name):
+        # Compare the translated payload including transport checksums.
+        expected_bytes = bytes(ip6 / expected)[40:]
+
+        def validate(pkt):
+            res = test_result()
+            res.check("Contains IPv6", pkt.haslayer(IPv6))
+            if not res.has_fail:
+                res.compare("IPv6 payload", bytes(pkt[IPv6].payload), expected_bytes)
+            return res
+
+        test.send_and_check(packet, validate, name)
+
+    def check_adjustment(mode):
+        translated = UDP(sport=666, dport=667, chksum=0xFFFF)
+        check_payload(checked, translated / data, f"UDP adjusted zero checksum, {mode}")
+
+        # The first fragment carries the checksum of the whole datagram.
+        header = checked[UDP].copy()
+        header.remove_payload()
+        translated.len = header.len
+        frag = IPv6ExtHdrFragment(id=first.id, m=1)
+        check_payload(first / header, frag / translated, f"UDP first fragment with checksum, {mode}")
+
     # UDP Header w/o checksum w/ drop behavior
     expect_ref = IP(dst=str(test.public_ipv6_xlate),src=str(test.public_ipv4)) \
         / UDP(sport=666,dport=667,chksum=0) \
         / Raw(expect_data)
     test.send_and_none(expect_ref, "UDP Header w/o checksum, drop")
+    check_adjustment("drop")
 
     # UDP Header w/o checksum w/ forward behavior
     test.tayga_conf.default()
@@ -1282,6 +1318,7 @@ def sec_4_5():
         / Raw(expect_data)
     expect_csum = 0
     test.send_and_check(expect_ref, ip6_val,"UDP Header w/o checksum, forward")
+    check_adjustment("fwd")
 
     # UDP Header w/o checksum w/ calculate behavior
     test.tayga_conf.default()
@@ -1292,6 +1329,30 @@ def sec_4_5():
         / Raw(expect_data)
     expect_csum = 11904
     test.send_and_check(expect_ref, ip6_val,"UDP Header w/o checksum, calculate")
+    check_adjustment("calc")
+
+    check_payload(ip4 / missing / data, udp / data, "UDP calculated zero checksum")
+    check_payload(ip4 / missing, udp, "UDP header without payload")
+
+    # A is the last octet of the UDP datagram. B is trailing IP data.
+    padded = UDP(sport=666, dport=667, len=9, chksum=0) / Raw(b"AB")
+    expected = IPv6(bytes(ip6 / udp / Raw(b"A")))[UDP]
+    check_payload(ip4 / padded, expected / Raw(b"B"), "UDP odd length with trailing data")
+
+    test.send_and_none(ip4 / UDP(len=7, chksum=0), "UDP length shorter than header")
+    test.send_and_none(ip4 / UDP(len=10, chksum=0), "UDP length exceeds available data")
+    test.send_and_none(first / UDP(len=10, chksum=0), "UDP first fragment without checksum")
+    test.send_and_none(first / UDP(len=8, chksum=0), "UDP length fits but more fragments follow")
+
+    # Only a complete ICMP quote permits calculation of a missing checksum.
+    inner4 = IP(src=ip4.dst, dst=ip4.src) / missing / data
+    inner6 = IPv6(src=ip6.dst, dst=ip6.src)
+    for size, header, name in ((8, missing, "partial"), (10, udp, "complete")):
+        quote4 = bytes(inner4)[:20 + size]
+        quote6 = bytes(inner6 / header / data)[:40 + size]
+        error4 = ip4 / ICMP(type=3, code=3) / Raw(quote4)
+        error6 = ICMPv6DestUnreach(code=4) / Raw(quote6)
+        check_payload(error4, error6, f"ICMP error with {name} UDP quote")
 
     # ICMP Headers
     expect_data = None
@@ -2078,4 +2139,4 @@ time.sleep(1)
 
 test.cleanup()
 #Print test report (expected pass/fail count)
-test.report(258,1)
+test.report(273,1)

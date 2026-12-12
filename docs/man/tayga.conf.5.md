@@ -156,6 +156,12 @@ tayga.conf.
     checksum. Additionally, Tayga also allows the option of forwarding
     **\[fwd\]** the packet anyway
 
+    For IPv4-to-IPv6 translation, **calc** requires a complete UDP datagram
+    when the checksum is missing. Tayga does not reassemble fragments, so
+    it drops a first fragment that needs a checksum. If the first fragment
+    already carries a checksum, Tayga adjusts it during translation.
+    Enable **log drop** to record dropped packets.
+
 **log** *drop|reject|self*
 :   Configure logging of packets. By default, Tayga only logs errors
     within Tayga itself. To log errors in packet translation, list one

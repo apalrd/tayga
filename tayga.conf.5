@@ -188,6 +188,16 @@ Per RFC7915, we can either \f[B][drop]\f[R] the packet, or calculating
 \f[B][calc]\f[R] a new checksum.
 Additionally, Tayga also allows the option of forwarding \f[B][fwd]\f[R]
 the packet anyway
+.RS
+.PP
+For IPv4\-to\-IPv6 translation, \f[B]calc\f[R] requires a complete UDP
+datagram when the checksum is missing.
+Tayga does not reassemble fragments, so it drops a first fragment that
+needs a checksum.
+If the first fragment already carries a checksum, Tayga adjusts it
+during translation.
+Enable \f[B]log drop\f[R] to record dropped packets.
+.RE
 .TP
 \f[B]log\f[R] \f[I]drop|reject|self\f[R]
 Configure logging of packets.
