@@ -220,14 +220,14 @@ static void host_send_icmp4(uint8_t tos, struct in_addr *src,
 	struct iovec iov[2];
 
 	TUN_SET_PROTO(&header.pi,  ETH_P_IP);
-	header.ip4.ip_v = 0x4;
-	header.ip4.ip_hl = 0x5;
+	header.ip4.ip_v = IPVERSION;
+	header.ip4.ip_hl = sizeof(header.ip4)/4;
 	header.ip4.ip_tos = tos;
 	header.ip4.ip_len = htons(sizeof(header.ip4) + sizeof(header.icmp) +
 				data_len);
 	header.ip4.ip_id = 0;
 	header.ip4.ip_off = 0;
-	header.ip4.ip_ttl = 64;
+	header.ip4.ip_ttl = IPDEFTTL;
 	header.ip4.ip_p = IPPROTO_ICMP;
 	header.ip4.ip_sum = 0;
 	header.ip4.ip_src = *src;
@@ -258,8 +258,8 @@ static void host_send_icmp4_error(uint8_t type, uint8_t code, uint32_t word,
 		return;
 
 	orig_len = orig->header_len + orig->data_len;
-	if (orig_len > 576 - sizeof(struct ip) - sizeof(struct icmp6_hdr))
-		orig_len = 576 - sizeof(struct ip) - sizeof(struct icmp6_hdr);
+	if (orig_len > IP_MSS - sizeof(struct ip) - sizeof(struct icmp6_hdr))
+		orig_len = IP_MSS - sizeof(struct ip) - sizeof(struct icmp6_hdr);
 	icmp.icmp6_type = type;
 	icmp.icmp6_code = code;
 	icmp.icmp6_data32[0] = htonl(word);
@@ -497,7 +497,7 @@ static int parse_ip4(struct pkt *p)
 	/* Read IHL field for actual header len */
 	p->header_len = p->ip4->ip_hl * 4;
 
-	if (p->ip4->ip_v != 4 || p->header_len < sizeof(struct ip) ||
+	if (p->ip4->ip_v != IPVERSION || p->header_len < sizeof(struct ip) ||
 			p->data_len < p->header_len ||
 			ntohs(p->ip4->ip_len) < p->header_len ||
 			(validate_ip4_addr(&p->ip4->ip_src) == ERROR_DROP) ||
@@ -578,7 +578,7 @@ static void xlate_4to6_icmp_error(struct pkt *p)
 	if (p->icmp->icmp6_type == ICMP_UNREACH ||
 		p->icmp->icmp6_type == ICMP_TIMXCEED || 
 		p->icmp->icmp6_type == ICMP_PARAMPROB) {
-		em_len = (ntohl(p->icmp->icmp6_data32[0]) >> 14) & 0x3fc;
+		em_len = p->icmp->icmp6_data8[1] * 4;
 		if (em_len) {
 			if (p_em.data_len < em_len) {
 				log_pkt4(LOG_OPT_DROP,p,"ICMP Option Length and Packet Too Short");
@@ -644,7 +644,7 @@ static void xlate_4to6_icmp_error(struct pkt *p)
 		case ICMP_UNREACH_NEEDFRAG:
 			header.icmp.icmp6_type = ICMP6_PACKET_TOO_BIG;
 			header.icmp.icmp6_code = 0;
-			mtu = ntohl(p->icmp->icmp6_data32[0]) & 0xffff;
+			mtu = ntohs(p->icmp->icmp6_data16[1]);
 			if (mtu < 68)
 				mtu = est_mtu(ntohs(p_em.ip4->ip_len));
 			mtu += MTU_ADJ;
@@ -655,7 +655,7 @@ static void xlate_4to6_icmp_error(struct pkt *p)
 			if (mtu < MTU_MIN) {
 				mtu = MTU_MIN;
 			}
-			header.icmp.icmp6_data32[0] = htonl(mtu);
+			header.icmp.icmp6_mtu = htonl(mtu);
 			break;
 		case ICMP_UNREACH_HOST_PROHIB:
 			dummy();
@@ -685,7 +685,7 @@ static void xlate_4to6_icmp_error(struct pkt *p)
 			return;
 		}
 		static const int32_t new_ptr_tbl[] = {0,1,4,4,-1,-1,-1,-1,7,6,-1,-1,8,8,8,8,24,24,24,24};
-		uint32_t old_ptr = (ntohl(p->icmp->icmp6_data32[0]) >> 24);
+		uint32_t old_ptr = (p->icmp->icmp6_data8[0]);
 		if(old_ptr > 19) {
 			log_pkt4(LOG_OPT_DROP,p,"Parameter Problem Invalid Pointer");
 			return;
@@ -696,7 +696,7 @@ static void xlate_4to6_icmp_error(struct pkt *p)
 		}
 		header.icmp.icmp6_type = ICMP6_PARAM_PROB;
 		header.icmp.icmp6_code = ICMP6_PARAMPROB_HEADER;
-		header.icmp.icmp6_data32[0] = htonl(new_ptr_tbl[old_ptr]);
+		header.icmp.icmp6_pptr = htonl(new_ptr_tbl[old_ptr]);
 		break;
 	default:
 		sprintf(temp,"ICMP Unknown Type %d",p->icmp->icmp6_type);
@@ -793,7 +793,7 @@ static void host_send_icmp6(uint8_t tc, struct in6_addr *src,
 	header.ip6.ip6_flow = htonl((0x6 << 28) | (tc << 20));
 	header.ip6.ip6_plen = htons(sizeof(header.icmp) + data_len);
 	header.ip6.ip6_nxt = IPPROTO_ICMPV6;
-	header.ip6.ip6_hlim = 64;
+	header.ip6.ip6_hlim = IPDEFTTL;
 	header.ip6.ip6_src = *src;
 	header.ip6.ip6_dst = *dest;
 	header.icmp = *icmp;
@@ -1025,12 +1025,12 @@ static int parse_ip6(struct pkt *p,int em)
 	if (p->data_len < sizeof(struct ip6_hdr)) {
 		//Cannot log this error, since we cannot safely dereference the IPs
 		return ERROR_DROP;
-	} else if((ntohl(p->ip6->ip6_flow) >> 28) != 6 ||
-			validate_ip6_addr(&p->ip6->ip6_src) ||
-			validate_ip6_addr(&p->ip6->ip6_dst)) {
+	} else if(((p->ip6->ip6_vfc & IPV6_VERSION_MASK) == IPV6_VERSION) ||
+			   validate_ip6_addr(&p->ip6->ip6_src) ||
+			   validate_ip6_addr(&p->ip6->ip6_dst)) {
 		/* Do not log if the src or dest was multicast */
-		if(p->ip6->ip6_src.s6_addr[0] == 0xff) return ERROR_DROP;
-		if(p->ip6->ip6_dst.s6_addr[0] == 0xff) return ERROR_DROP;
+		if(IN6_IS_ADDR_MULTICAST(&p->ip6->ip6_src)) return ERROR_DROP;
+		if(IN6_IS_ADDR_MULTICAST(&p->ip6->ip6_dst)) return ERROR_DROP;
 		if(!em) log_pkt6(LOG_OPT_DROP,p,"Failed to parse IPv6 Header");
 		return ERROR_DROP;
 	}
@@ -1057,7 +1057,8 @@ static int parse_ip6(struct pkt *p,int em)
 		/* If it's a routing header, extract segments left
 		 * We will drop the packet, but need to finish parsing it first
 		 */
-		if(p->data_proto == IPPROTO_ROUTING) seg_left = p->data[3];
+		if(p->data_proto == IPPROTO_ROUTING)
+			seg_left = ((struct ip6_rthdr *)p)->ip6r_segleft;
 		if(!seg_left) seg_ptr += hdr_len;
 
 		/* Extract next header from extension header */
@@ -1084,7 +1085,7 @@ static int parse_ip6(struct pkt *p,int em)
 			return ERROR_DROP;
 		}
 
-		if ((uint32_t)(p->ip6_frag->ip6f_offlg & IP6F_OFF_MASK) +
+		if ((uint32_t)ntohs((p->ip6_frag->ip6f_offlg & IP6F_OFF_MASK)) +
 				p->data_len > IP_MAXPACKET) {
 			if(!em) log_pkt6(LOG_OPT_DROP,p,"Fragment Reassembly exceeds max size");
 			return ERROR_DROP;
@@ -1217,7 +1218,7 @@ static void xlate_6to4_icmp_error(struct pkt *p)
 			}
 			header.icmp.icmp6_type = ICMP_PARAMPROB;
 			header.icmp.icmp6_code = ICMP_PARAMPROB_ERRATPTR;
-			header.icmp.icmp6_data32[0] = (htonl(new_ptr << 24));
+			header.icmp.icmp6_data8[0] = new_ptr;
 			break;
 		} else if (p->icmp->icmp6_code == ICMP6_PARAMPROB_NEXTHEADER) {
 			header.icmp.icmp6_type = ICMP_UNREACH;

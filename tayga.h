@@ -131,11 +131,11 @@ struct tun_pi {
 #define RECV_BUF_SIZE (65536+sizeof(struct tun_pi))
 
 /* Protocol structures (verify that compiler is correct) */
-static_assert(alignof(struct ip) <= 4,"Struct IP4 must be 4-byte aligned");
+static_assert(alignof(struct ip) <= 4,"Struct IP4 must be at most 4-byte aligned");
 static_assert(sizeof(struct ip) == 20,"Struct IP4 must be 20 bytes long");
-static_assert(alignof(struct ip6_hdr) <= 4,"Struct IP6 must be 4-byte aligned");
+static_assert(alignof(struct ip6_hdr) <= 4,"Struct IP6 must be at most 4-byte aligned");
 static_assert(sizeof(struct ip6_hdr) == 40,"Struct IP6 must be 40 bytes long");
-static_assert(alignof(struct ip6_frag) <= 4,"Struct ip6_frag must be 4-byte aligned");
+static_assert(alignof(struct ip6_frag) <= 4,"Struct ip6_frag must be at most 4-byte aligned");
 static_assert(sizeof(struct ip6_frag) == 8,"Struct ip6_frag must be 8 bytes long");
 
 
