@@ -1025,7 +1025,7 @@ static int parse_ip6(struct pkt *p,int em)
 	if (p->data_len < sizeof(struct ip6_hdr)) {
 		//Cannot log this error, since we cannot safely dereference the IPs
 		return ERROR_DROP;
-	} else if(((p->ip6->ip6_vfc & IPV6_VERSION_MASK) == IPV6_VERSION) ||
+	} else if(((p->ip6->ip6_vfc & IPV6_VERSION_MASK) != IPV6_VERSION) ||
 			   validate_ip6_addr(&p->ip6->ip6_src) ||
 			   validate_ip6_addr(&p->ip6->ip6_dst)) {
 		/* Do not log if the src or dest was multicast */
