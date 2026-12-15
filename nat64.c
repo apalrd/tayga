@@ -1071,58 +1071,69 @@ static int parse_ip6(struct pkt *p,int em)
 	p->data += sizeof(struct ip6_hdr);
 	p->data_len -= sizeof(struct ip6_hdr);
 
+	/* Limit data size to payload size from IP header */
 	if (p->data_len > ntohs(p->ip6->ip6_plen))
 		p->data_len = ntohs(p->ip6->ip6_plen);
 
+	/* Walk header chain to discard non-translatable headers */
 	while (p->data_proto == IPPROTO_HOPOPTS || 
 		   p->data_proto == IPPROTO_ROUTING ||
-		   p->data_proto == IPPROTO_DSTOPTS) {
-		if (p->data_len < 2) {
-			if(!em) log_pkt6(LOG_OPT_DROP,p,"Extension Header Invalid Length");
-			return ERROR_DROP;
-		}
-		hdr_len = (p->data[1] + 1) * 8;
-		if (p->data_len < hdr_len) {
-			if(!em) log_pkt6(LOG_OPT_DROP,p,"Extension Header Invalid Length");
-			return ERROR_DROP;
-		}
-		/* If it's a routing header, extract segments left
-		 * We will drop the packet, but need to finish parsing it first
-		 */
-		if(p->data_proto == IPPROTO_ROUTING)
-			seg_left = ((struct ip6_rthdr *)p->data)->ip6r_segleft;
-		
-		/* Count headers until we reach a Routing Header with Segments Left to get the pointer */
-		if(!seg_left) seg_ptr += hdr_len;
+		   p->data_proto == IPPROTO_DSTOPTS ||
+		   p->data_proto == IPPROTO_FRAGMENT) {
 
-		/* Extract next header from extension header */
-		p->data_proto = p->data[0];
-		p->data += hdr_len;
-		p->data_len -= hdr_len;
-		p->header_len += hdr_len;
-	}
+		/* Check for Fragment Headers and process them */
+		if (p->data_proto == IPPROTO_FRAGMENT) {
+			/* If frag is already set, then we have multiple fragment headers */
+			if (p->ip6_frag) {
+				if(!em) log_pkt6(LOG_OPT_DROP,p,"Fragment Header Defined Multiple Times");
+				return ERROR_DROP;
+			}
+			if (p->data_len < sizeof(struct ip6_frag)) {
+				if(!em) log_pkt6(LOG_OPT_DROP,p,"Fragment Header Invalid Length");
+				return ERROR_DROP;
+			}
+			p->ip6_frag = (struct ip6_frag *)p->data;
+			p->data_proto = p->ip6_frag->ip6f_nxt;
+			p->data += sizeof(struct ip6_frag);
+			p->data_len -= sizeof(struct ip6_frag);
+			p->header_len += sizeof(struct ip6_frag);
 
-	if (p->data_proto == IPPROTO_FRAGMENT) {
-		if (p->ip6_frag || p->data_len < sizeof(struct ip6_frag)) {
-			if(!em) log_pkt6(LOG_OPT_DROP,p,"Fragment Header Invalid Length");
-			return ERROR_DROP;
-		}
-		p->ip6_frag = (struct ip6_frag *)p->data;
-		p->data_proto = p->ip6_frag->ip6f_nxt;
-		p->data += sizeof(struct ip6_frag);
-		p->data_len -= sizeof(struct ip6_frag);
-		p->header_len += sizeof(struct ip6_frag);
+			if ((p->ip6_frag->ip6f_offlg & IP6F_MORE_FRAG) &&
+					(p->data_len & 0x7)) {
+				if(!em) log_pkt6(LOG_OPT_DROP,p,"Fragment Misaligned");
+				return ERROR_DROP;
+			}
 
-		if ((p->ip6_frag->ip6f_offlg & IP6F_MORE_FRAG) &&
-				(p->data_len & 0x7)) {
-			if(!em) log_pkt6(LOG_OPT_DROP,p,"Fragment Misaligned");
-			return ERROR_DROP;
-		}
+			if ((uint32_t)ntohs((p->ip6_frag->ip6f_offlg & IP6F_OFF_MASK)) +
+					p->data_len > IP_MAXPACKET) {
+				if(!em) log_pkt6(LOG_OPT_DROP,p,"Fragment Reassembly exceeds max size");
+				return ERROR_DROP;
+			}
+		} else {
+			/* Otherwise, it's an extension header we should drop */
+			if (p->data_len < 2) {
+				if(!em) log_pkt6(LOG_OPT_DROP,p,"Extension Header Invalid Length");
+				return ERROR_DROP;
+			}
+			hdr_len = (p->data[1] + 1) * 8;
+			if (p->data_len < hdr_len) {
+				if(!em) log_pkt6(LOG_OPT_DROP,p,"Extension Header Invalid Length");
+				return ERROR_DROP;
+			}
+			/* If it's a routing header, extract segments left
+			* We will drop the packet, but need to finish parsing it first
+			*/
+			if(p->data_proto == IPPROTO_ROUTING)
+				seg_left = ((struct ip6_rthdr *)p->data)->ip6r_segleft;
+			
+			/* Count headers until we reach a Routing Header with Segments Left to get the pointer */
+			if(!seg_left) seg_ptr += hdr_len;
 
-		if ((uint32_t)ntohs((p->ip6_frag->ip6f_offlg & IP6F_OFF_MASK)) +
-				p->data_len > IP_MAXPACKET) {
-			if(!em) log_pkt6(LOG_OPT_DROP,p,"Fragment Reassembly exceeds max size");
-			return ERROR_DROP;
+			/* Extract next header from extension header */
+			p->data_proto = p->data[0];
+			p->data += hdr_len;
+			p->data_len -= hdr_len;
+			p->header_len += hdr_len;
 		}
 	}
 

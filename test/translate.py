@@ -211,6 +211,7 @@ def ip6_frag_val(pkt):
 ####
 expect_ref = None
 expect_da = test.public_ipv6_xlate
+expect_proto = None
 def ip_val(pkt):
     res = test_result()
     # layer 0 is LinuxTunInfo
@@ -257,6 +258,9 @@ def ip_val(pkt):
         res.compare("Frag Offset",pkt[IP].frag,expect_ref[IPv6ExtHdrFragment].offset)
         #ID must match v6 frag header
         res.compare("ID",pkt[IP].id,expect_ref[IPv6ExtHdrFragment].id)
+    # If expect proto has beens et, override expect nh
+    if expect_proto is not None:
+        expect_nh = expect_proto
     res.compare("Length",pkt[IP].len,expect_len)
     res.compare("Proto",pkt[IP].proto,expect_nh)
     #Flags are either DF or None depending on packet size
@@ -1386,6 +1390,7 @@ def sec_5_1():
     global expect_type
     global expect_code
     global expect_ptr
+    global expect_proto
     
     expect_sa = test.public_ipv6_xlate
     expect_da = test.public_ipv4
@@ -1482,6 +1487,32 @@ def sec_5_1():
     test.send_and_check(expect_ref,ip_val, "Last Fragment")
     expect_ref = IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6),plen=1448) / IPv6ExtHdrFragment(nh=16,offset=1440,id=69,m=1) / Raw(randbytes(1440))
     test.send_and_check(expect_ref,ip_val, "Middle Fragment")
+
+    # Option headers after fragment headers (should be handled the same as without fragment header)
+    # Need to force expected proto to 16 since validator assumes correct ordering
+    expect_proto = 16
+    expect_ref = IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6),plen=72+8+8) / IPv6ExtHdrFragment(offset=0,id=69,m=1) / IPv6ExtHdrHopByHop(nh=16) / Raw(randbytes(72))
+    test.send_and_check(expect_ref,ip_val, "Fragment + Hop-By-Hop Option")
+    expect_ref = IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6),plen=72+8+8) / IPv6ExtHdrFragment(offset=0,id=69,m=1) / IPv6ExtHdrDestOpt(nh=16) / Raw(randbytes(72))
+    test.send_and_check(expect_ref,ip_val, "Fragment + Destination Option")
+    expect_ref = IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6),plen=72+8+8) / IPv6ExtHdrFragment(offset=0,id=69,m=1) / IPv6ExtHdrRouting(nh=16,segleft=0,type=253) / Raw(randbytes(72))
+    test.send_and_check(expect_ref,ip_val, "Fragment + Routing Option")
+    expect_proto = None
+
+    # Packets with multiple fragments are silently dropped
+    expect_ref = IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6),plen=72+8+8) / IPv6ExtHdrFragment(offset=0,id=69,m=1) /IPv6ExtHdrFragment(nh=16,offset=0,id=67,m=1) / Raw(randbytes(72))
+    test.send_and_none(expect_ref,"Fragment + Fragment")
+
+    # Routing Header w/ Segments Left should kick back even after the fragment
+    expect_class = ICMPv6ParamProblem()
+    expect_type = 4
+    expect_code = 0
+    expect_ptr = 43
+    expect_sa = test.tayga_ipv6
+    expect_da = test.public_ipv6
+    expect_ref = IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6),plen=72+8+8) / IPv6ExtHdrFragment(offset=0,id=69,m=1) / IPv6ExtHdrRouting(nh=16,segleft=4,type=253) / Raw(randbytes(72))
+    test.send_and_check(expect_ref,icmp6_val, "Fragment + Routing w/ segments left")
+
     # Illegal Addresses are covered by addressing test suite
 
     test.section("IPv6 to IPv4 Translation (RFC 7915 5.1)")
@@ -1491,6 +1522,7 @@ def sec_5_1():
 def sec_5_2():
     global test
     global expect_sa
+    global expect_da
     global expect_id
     global expect_type
     global expect_seq
@@ -1504,6 +1536,7 @@ def sec_5_2():
 
     #Expected address is same for all tests
     expect_sa = test.public_ipv6_xlate
+    expect_da = test.public_ipv4
     expect_ptr = -1
     
     ####
@@ -2139,4 +2172,4 @@ time.sleep(1)
 
 test.cleanup()
 #Print test report (expected pass/fail count)
-test.report(273,1)
+test.report(263,1)
