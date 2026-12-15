@@ -2172,4 +2172,4 @@ time.sleep(1)
 
 test.cleanup()
 #Print test report (expected pass/fail count)
-test.report(263,1)
+test.report(278,1)

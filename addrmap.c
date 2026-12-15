@@ -896,7 +896,7 @@ static int addrmap_entry(int ln, char **args)
 	}
 
 	/* Validate that suffix length is valid */
-	if (prefix4 > 0 && prefix4 <= 32) {
+	if (prefix4 < 0 || prefix4 > 32) {
 		slog(LOG_ERR, "MAP-FILE: IPv4 subnet must be valid"
 		     ", but found \"%s\" and \"%s\" on line %d\n",
 		     args[0], args[1], ln);
@@ -923,7 +923,7 @@ static int addrmap_entry(int ln, char **args)
 	}
 
 	/* Validate that suffix length is valid */
-	if (prefix4 > 0 && prefix4 <= 128) {
+	if (prefix4 < 0 || prefix4 > 128) {
 		slog(LOG_ERR, "MAP-FILE: IPv6 subnet must be valid"
 		     ", but found \"%s\" and \"%s\" on line %d\n",
 		     args[0], args[1], ln);
