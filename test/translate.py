@@ -1447,7 +1447,7 @@ def sec_5_1():
     expect_class = ICMPv6ParamProblem()
     expect_type = 4
     expect_code = 0
-    expect_ptr = 44
+    expect_ptr = 43
     expect_sa = test.tayga_ipv6
     expect_da = test.public_ipv6
     expect_ref = IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6),plen=72+8) / IPv6ExtHdrRouting(nh=16,segleft=4,type=253) / Raw(randbytes(72))
@@ -1462,7 +1462,7 @@ def sec_5_1():
     test.send_and_check(expect_ref,ip_val, "Hop-By-Hop + Dest + Routing Option")
  
     # Multiple IPv6 Option Headers w/ routing segments remaining
-    expect_ptr = 52
+    expect_ptr = 51
     expect_sa = test.tayga_ipv6
     expect_da = test.public_ipv6
     expect_ref = IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6),plen=72+8+8) / IPv6ExtHdrHopByHop() / IPv6ExtHdrRouting(nh=16,segleft=4,type=253) / Raw(randbytes(72))
