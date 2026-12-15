@@ -374,7 +374,9 @@ enum {
 
 /* Macros and static functions */
 
-#if __BYTE_ORDER == __BIG_ENDIAN
+#ifndef __BYTE_ORDER
+#error Unknown byte order
+#elif __BYTE_ORDER == __BIG_ENDIAN
 #  define BIG_LITTLE(x, y) (x)
 #elif __BYTE_ORDER == __LITTLE_ENDIAN
 #  define BIG_LITTLE(x, y) (y)
