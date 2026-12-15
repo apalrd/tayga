@@ -49,6 +49,7 @@
 #include <linux/if_tun.h>
 #include <linux/if_ether.h>
 #elif defined(__FreeBSD__)
+#include <sys/endian.h>
 #include <net/if_tun.h>
 #include <netinet/if_ether.h>
 #include <net/ethernet.h>
@@ -373,15 +374,12 @@ enum {
 
 
 /* Macros and static functions */
-
-#ifndef __BYTE_ORDER
-#error Unknown byte order
-#elif __BYTE_ORDER == __BIG_ENDIAN
+#if defined(__BYTE_ORDER) &&  __BYTE_ORDER == __BIG_ENDIAN
 #  define BIG_LITTLE(x, y) (x)
-#elif __BYTE_ORDER == __LITTLE_ENDIAN
+#elif defined(__BYTE_ORDER) &&  __BYTE_ORDER == __LITTLE_ENDIAN
 #  define BIG_LITTLE(x, y) (y)
-#else
-# error Unsupported byte order
+#elif defined(__FreeBSD__)
+# error Unsupported or Unknown byte order
 #endif
 
 /* Get a pointer to the object containing x, which is of type "type" and
