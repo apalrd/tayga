@@ -49,7 +49,6 @@
 #include <linux/if_tun.h>
 #include <linux/if_ether.h>
 #elif defined(__FreeBSD__)
-#include <sys/endian.h>
 #include <net/if_tun.h>
 #include <netinet/if_ether.h>
 #include <net/ethernet.h>
@@ -374,10 +373,12 @@ enum {
 
 
 /* Macros and static functions */
-#if defined(__BYTE_ORDER) &&  __BYTE_ORDER == __BIG_ENDIAN
+#if defined(__BYTE_ORDER__) &&  __BYTE_ORDER__== __ORDER_BIG_ENDIAN__
 #  define BIG_LITTLE(x, y) (x)
-#elif defined(__BYTE_ORDER) &&  __BYTE_ORDER == __LITTLE_ENDIAN
+#elif defined(__BYTE_ORDER__) &&  __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
 #  define BIG_LITTLE(x, y) (y)
+#elif defined(__BYTE_ORDER__) &&  __BYTE_ORDER__ == __ORDER_PDP_ENDIAN__
+# error How did you compile Tayga on a PDP-endian machine?
 #elif defined(__FreeBSD__)
 # error Unsupported or Unknown byte order
 #endif
