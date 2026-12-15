@@ -217,7 +217,7 @@ static void host_send_icmp4(uint8_t tos, struct in_addr *src,
 		struct in_addr *dest, struct icmp6_hdr *icmp,
 		uint8_t *data, uint32_t data_len)
 {
-	struct ip4_icmp header;
+	struct ip4_icmp header = {0};
 	struct iovec iov[2];
 
 	TUN_SET_PROTO(&header.pi,  ETH_P_IP);
@@ -250,7 +250,7 @@ static void host_send_icmp4(uint8_t tos, struct in_addr *src,
 static void host_send_icmp4_error(uint8_t type, uint8_t code, uint32_t word,
 		struct pkt *orig)
 {
-	struct icmp6_hdr icmp;
+	struct icmp6_hdr icmp = {0};
 	uint32_t orig_len;
 
 	/* Don't send ICMP errors in response to ICMP messages other than
@@ -393,7 +393,7 @@ static int xlate_payload_4to6(struct pkt *p, struct ip6_hdr *ip6, int em)
 
 static void xlate_4to6_data(struct pkt *p)
 {
-	struct ip6_data header;
+	struct ip6_data header = {0};
 	struct iovec iov[2];
 	int no_frag_hdr = 0;
 	uint16_t off = ntohs(p->ip4->ip_off);
@@ -593,7 +593,7 @@ static unsigned int est_mtu(unsigned int too_big)
 
 static void xlate_4to6_icmp_error(struct pkt *p)
 {
-	struct ip6_error header;
+	struct ip6_error header = {0};
 	struct iovec iov[2];
 	struct pkt p_em;
 	uint32_t mtu;
@@ -815,7 +815,7 @@ static void host_send_icmp6(uint8_t tc, struct in6_addr *src,
 		struct in6_addr *dest, struct icmp6_hdr *icmp,
 		uint8_t *data, uint32_t data_len)
 {
-	struct ip6_icmp header;
+	struct ip6_icmp header = {0};
 	struct iovec iov[2];
 
 	TUN_SET_PROTO(&header.pi,  ETH_P_IPV6);
@@ -844,7 +844,7 @@ static void host_send_icmp6(uint8_t tc, struct in6_addr *src,
 static void host_send_icmp6_error(uint8_t type, uint8_t code, uint32_t word,
 				struct pkt *orig)
 {
-	struct icmp6_hdr icmp;
+	struct icmp6_hdr icmp = {0};
 	uint32_t orig_len;
 
 	/* Don't send ICMP errors in response to ICMP messages other than
@@ -886,8 +886,8 @@ static void host_handle_icmp6(struct pkt *p)
 static void xlate_header_6to4(struct pkt *p, struct ip *ip4,
 		int payload_length)
 {
-	ip4->ip_v = 4;
-	ip4->ip_hl = 5;
+	ip4->ip_v = IPVERSION;
+	ip4->ip_hl = sizeof(struct ip) / 4;
 	ip4->ip_tos = (ntohl(p->ip6->ip6_flow) >> 20) & 0xff;
 	ip4->ip_len = htons(sizeof(struct ip) + payload_length);
 	/* Have an IPv6 fragment header, translate to a v4 fragment */
@@ -989,7 +989,7 @@ static int xlate_payload_6to4(struct pkt *p, struct ip *ip4, int em)
 
 static void xlate_6to4_data(struct pkt *p)
 {
-	struct ip4_data header;
+	struct ip4_data header = {0};
 	int ret;
 	struct iovec iov[2];
 
@@ -1153,7 +1153,7 @@ static int parse_ip6(struct pkt *p,int em)
 
 static void xlate_6to4_icmp_error(struct pkt *p)
 {
-	struct ip4_error header;
+	struct ip4_error header = {0};
 	struct iovec iov[2];
 	struct pkt p_em;
 	uint32_t mtu;
