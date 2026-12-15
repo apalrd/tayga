@@ -1087,7 +1087,9 @@ static int parse_ip6(struct pkt *p,int em)
 		 * We will drop the packet, but need to finish parsing it first
 		 */
 		if(p->data_proto == IPPROTO_ROUTING)
-			seg_left = ((struct ip6_rthdr *)p)->ip6r_segleft;
+			seg_left = ((struct ip6_rthdr *)p->data)->ip6r_segleft;
+		
+		/* Count headers until we reach a Routing Header with Segments Left to get the pointer */
 		if(!seg_left) seg_ptr += hdr_len;
 
 		/* Extract next header from extension header */
@@ -1140,9 +1142,9 @@ static int parse_ip6(struct pkt *p,int em)
 	 * kick back a Parameter Problem pointing to the seg field
 	 */
 	if(seg_left && !em) {
-		seg_ptr += 4;
+		seg_ptr += 3;
 		log_pkt6(LOG_OPT_REJECT,p,"Routing Header with Segments Left");
-		host_send_icmp6_error(ICMP6_PARAM_PROB, ICMP6_DST_UNREACH_NOROUTE, seg_ptr, p);
+		host_send_icmp6_error(ICMP6_PARAM_PROB, ICMP6_PARAMPROB_HEADER, seg_ptr, p);
 		return ERROR_DROP;
 	}
 
