@@ -374,7 +374,10 @@ static int xlate_payload_4to6(struct pkt *p, struct ip6_hdr *ip6, int em)
 	/* TCP */
 	case IPPROTO_TCP:
 		if (p->data_len < 20) {
-			if (!em) log_pkt4(LOG_OPT_DROP,p,"Insufficient payload length for TCP Header");
+			/* For em packets, do not drop, ignore checksum adjustment */
+			if(em) return ERROR_NONE;
+			/* For non-em packets enforce length */
+			log_pkt4(LOG_OPT_DROP,p,"Insufficient payload length for TCP Header");
 			return ERROR_DROP;
 		}
 		tck = (uint16_t *)(p->data + 16);
