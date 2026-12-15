@@ -571,6 +571,12 @@ static int config_dynamic_pool(int ln, int arg_count, char **args)
 		free(pool);
 		return ERROR_REJECT;
 	}
+	if (m4->prefix_len < 8) {
+		slog(LOG_CRIT, "Cannot use a prefix shorter than /8 in "
+			       "dynamic-pool directive, aborting...\n");
+		free(pool);
+		return ERROR_REJECT;
+	}
 	if (insert_map4(&pool->map4, &m4) < 0) {
 		abort_on_conflict4("Error: IPv4 prefix in dynamic-pool "
 				"directive", ln, m4);

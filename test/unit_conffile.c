@@ -659,6 +659,19 @@ void test_config_read(void) {
     expect(config_read(conffile),"Failed");
     test_reset();
 
+    /* Test Case - dyn pool /4 */
+    if(!print_fail_only) printf("TEST CASE: dynamic pool /4\n");
+    fd = fopen(conffile,"w");
+    expect((long)fd,"fopen");
+    if(!fd) return;
+    testcase = "dynamic-pool 10.0.0.0/4\n";
+    fwrite(testcase,strlen(testcase),1,fd);
+    fclose(fd);
+    
+    config_init();
+    expect(config_read(conffile),"Failed");
+    test_reset();
+
     /* Test Case - data dir duplicate */
     if(!print_fail_only) printf("TEST CASE: data dir duplicate\n");
     fd = fopen(conffile,"w");
