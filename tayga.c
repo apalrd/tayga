@@ -572,7 +572,7 @@ int main(int argc, char **argv)
 	print_op_info();
 
 	/* Load dynamic maps if configured */
-	if (gcfg.data_dir[0])
+	if (gcfg.dynamic_pool && gcfg.data_dir[0])
 		load_dynamic(gcfg.dynamic_pool);
 
 	if (gcfg.cache_size)
@@ -609,6 +609,9 @@ int main(int argc, char **argv)
 			exit(1);
 		}
 	}
+
+	/* Read initial time before launching workers */
+	time(&now);
 
 #ifdef __linux__
 	/* Launch worker threads */

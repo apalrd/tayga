@@ -178,8 +178,7 @@ static int config_prefix(int ln, int arg_count, char **args)
 	m->map6.type = MAP_TYPE_RFC6052;
 	m6 = &m->map6;
 
-	if (parse_prefix(AF_INET6, args[0], &m6->addr, &m6->prefix_len) ||
-			calc_ip6_mask(&m6->mask, &m6->addr, m6->prefix_len)) {
+	if (parse_prefix(AF_INET6, args[0], &m6->addr, &m6->prefix_len)) {
 		slog(LOG_CRIT, "Expected an IPv6 prefix but found \"%s\" on "
 				"line %d\n", args[0], ln);
 		free(m);
@@ -196,6 +195,12 @@ static int config_prefix(int ln, int arg_count, char **args)
 			m6->prefix_len != 64 && m6->prefix_len != 96) {
 		slog(LOG_CRIT, "NAT prefix length must be 32, 40, 48, 56, 64 "
 				"or 96 only, aborting...\n");
+		free(m);
+		return ERROR_REJECT;
+	}
+	if (calc_ip6_mask(&m6->mask, &m6->addr, m6->prefix_len)) {
+		slog(LOG_CRIT, "NAT Prefix Invalid in \"%s\" on "
+				"line %d\n", args[0], ln);
 		free(m);
 		return ERROR_REJECT;
 	}
@@ -449,10 +454,18 @@ static int config_map(int ln, int arg_count, char **args)
 
 	char *slash;
 	slash = strchr(args[0], '/');
-	unsigned int prefix4 = 32;
+	int prefix4 = 32;
 	if (slash) {
 		prefix4 = atoi(slash+1);
 		slash[0] = '\0';
+	}
+
+	/* Must validate prefix length before we use it for calculating the mask */
+	if (prefix4 > 32 || prefix4 < 0) {
+		slog(LOG_CRIT, "IPv4 subnet must be valid, but found "
+				" %s and %s on line %d\n", args[0], args[1], ln);
+		free(m);
+		return ERROR_REJECT;
 	}
 
 	if (!inet_pton(AF_INET, args[0], &m->map4.addr)) {
@@ -464,13 +477,20 @@ static int config_map(int ln, int arg_count, char **args)
 	m->map4.prefix_len = prefix4;
 	calc_ip4_mask(&m->map4.mask, NULL, prefix4);
 
-	unsigned int prefix6 = 128;
+	int prefix6 = 128;
 	slash = strchr(args[1], '/');
 	if (slash) {
 		prefix6 = atoi(slash+1);
 		slash[0] = '\0';
 	}
 
+	/* Validate prefix length and prefix size before calculating v6 mask */
+	if (prefix6 > 128 || prefix6 < 0) {
+		slog(LOG_CRIT, "IPv6 subnet must be valid, but found "
+				" %s and %s on line %d\n", args[0], args[1], ln);
+		free(m);
+		return ERROR_REJECT;
+	}
 	if ((32 - prefix4) != (128 - prefix6)) {
 		slog(LOG_CRIT, "IPv4 and IPv6 subnet must be of the same size, but found"
 				" %s and %s on line %d\n", args[0], args[1], ln);
@@ -485,6 +505,7 @@ static int config_map(int ln, int arg_count, char **args)
 		return ERROR_REJECT;
 	}
 	m->map6.prefix_len = prefix6;
+
 	calc_ip6_mask(&m->map6.mask, NULL, prefix6);
     int ret = validate_ip4_addr(&m->map4.addr);
 	if (ret == ERROR_LOCAL) {

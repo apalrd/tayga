@@ -866,7 +866,7 @@ static int addrmap_entry(int ln, char **args)
 	struct map4 *m4 = NULL;
 	struct map6 *m6 = NULL;
 	char *slash;
-	unsigned int prefix4, prefix6;
+	int prefix4, prefix6;
 	int ret;
 
 	/* Allocate and initialize a new static map entry */
@@ -895,6 +895,15 @@ static int addrmap_entry(int ln, char **args)
 		slash[0] = '\0';
 	}
 
+	/* Validate that suffix length is valid */
+	if (prefix4 > 0 && prefix4 <= 32) {
+		slog(LOG_ERR, "MAP-FILE: IPv4 subnet must be valid"
+		     ", but found \"%s\" and \"%s\" on line %d\n",
+		     args[0], args[1], ln);
+		free(m);
+		return ERROR_REJECT;
+	}
+
 	/* Parse IPv4 address */
 	if (!inet_pton(AF_INET, args[0], &m->map4.addr)) {
 		slog(LOG_ERR, "MAP-FILE: Expected an IPv4 subnet but found "
@@ -911,6 +920,15 @@ static int addrmap_entry(int ln, char **args)
 	if (slash) {
 		prefix6 = (unsigned int)atoi(slash + 1);
 		slash[0] = '\0';
+	}
+
+	/* Validate that suffix length is valid */
+	if (prefix4 > 0 && prefix4 <= 128) {
+		slog(LOG_ERR, "MAP-FILE: IPv6 subnet must be valid"
+		     ", but found \"%s\" and \"%s\" on line %d\n",
+		     args[0], args[1], ln);
+		free(m);
+		return ERROR_REJECT;
 	}
 
 	/* Validate that suffix lengths match */
