@@ -548,11 +548,21 @@ int main(int argc, char **argv)
 	}
 
 	if (gr) {
+		/* User has directly specified a group */
 		if (setregid(gr->gr_gid, gr->gr_gid) < 0 ||
 				setregid(gr->gr_gid, gr->gr_gid) < 0 ||
 				setgroups(1, &gr->gr_gid) < 0) {
 			slog(LOG_CRIT, "Error: cannot set gid to %d: %s\n",
 					gr->gr_gid, strerror(errno));
+			exit(1);
+		}
+	} else if(pw) {
+		/* User has specified a user only, so use the user's group */
+		if (setregid(pw->pw_gid, pw->pw_gid) < 0 ||
+				setregid(pw->pw_gid, pw->pw_gid) < 0 ||
+				setgroups(1, &pw->pw_gid) < 0) {
+			slog(LOG_CRIT, "Error: cannot set user's gid to %d: %s\n",
+					pw->pw_gid, strerror(errno));
 			exit(1);
 		}
 	}
@@ -572,7 +582,7 @@ int main(int argc, char **argv)
 	print_op_info();
 
 	/* Load dynamic maps if configured */
-	if (gcfg.data_dir[0])
+	if (gcfg.dynamic_pool && gcfg.data_dir[0])
 		load_dynamic(gcfg.dynamic_pool);
 
 	if (gcfg.cache_size)
@@ -609,6 +619,9 @@ int main(int argc, char **argv)
 			exit(1);
 		}
 	}
+
+	/* Read initial time before launching workers */
+	time(&now);
 
 #ifdef __linux__
 	/* Launch worker threads */

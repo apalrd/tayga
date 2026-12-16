@@ -18,7 +18,8 @@ permissions: { }
 
 # A workflow run is made up of one or more jobs that can run sequentially or in parallel
 jobs:
-  test-linux:
+  # Glibc tests run directly on Ubuntu
+  test-glibc:
     permissions:
       contents: read
     runs-on: ${{ matrix.os }}
@@ -57,6 +58,40 @@ jobs:
         run: make clean && make CC=gcc CFLAGS="-Werror -Wextra -O2"
       - name: run build clang w/ wextra
         run: make clean && make CC=clang CFLAGS="-Werror -Wextra -O2"
+  # Musl tests run on Alpine
+  test-musl:
+    permissions:
+      contents: read
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            os: ubuntu-26.04
+          - arch: arm64
+            os: ubuntu-26.04-arm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ver || github.ref }}
+      # Run via docker rather than `container:`, so the actions stay on the host
+      - name: build and test on Alpine (musl)
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src alpine:3.25 sh -euxc '
+            apk add --no-cache build-base clang linux-headers git
+            git config --global --add safe.directory /src
+
+            # gcc (IS_GCC= turns off sanitizers and coverage, unsupported here)
+            make clean && make CC=gcc CFLAGS="-Werror -Wall -O2"
+            make test CC=gcc IS_GCC=
+            make clean && make CC=gcc CFLAGS="-Werror -Wextra -O2"
+
+            # clang, without LTO
+            make clean && make CC=clang LDFLAGS="" CFLAGS="-Werror -Wall -O2"
+            make test CC=clang LDFLAGS=""
+            make clean && make CC=clang LDFLAGS="" CFLAGS="-Werror -Wextra -O2"
+          '
 
   test-freebsd:
     permissions:

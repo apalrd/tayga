@@ -32,6 +32,7 @@ from scapy.layers.inet6 import (
 from scapy.layers.inet import (
     IPOption_Stream_Id,
     IPOption_SSRR,
+    IPOption_LSRR,
     IPerror,
     ICMPerror,
     UDPerror
@@ -211,6 +212,7 @@ def ip6_frag_val(pkt):
 ####
 expect_ref = None
 expect_da = test.public_ipv6_xlate
+expect_proto = None
 def ip_val(pkt):
     res = test_result()
     # layer 0 is LinuxTunInfo
@@ -257,6 +259,9 @@ def ip_val(pkt):
         res.compare("Frag Offset",pkt[IP].frag,expect_ref[IPv6ExtHdrFragment].offset)
         #ID must match v6 frag header
         res.compare("ID",pkt[IP].id,expect_ref[IPv6ExtHdrFragment].id)
+    # If expect proto has beens et, override expect nh
+    if expect_proto is not None:
+        expect_nh = expect_proto
     res.compare("Length",pkt[IP].len,expect_len)
     res.compare("Proto",pkt[IP].proto,expect_nh)
     #Flags are either DF or None depending on packet size
@@ -556,10 +561,7 @@ def sec_4_1():
     test.send_and_check(expect_ref,ip6_val, "Option Stream ID")
     expect_len = -1
 
-    # IPv4 Source Route Option special handling
-    expect_data = randbytes(128)
-    expect_ref = IP(dst=str(test.public_ipv6_xlate),src=str(test.public_ipv4),proto=16,len=128+20+4,options=IPOption_SSRR(routers=["1.2.3.4","4.5.6.7"])) /Raw(expect_data)
-    test.send_and_none(expect_ref, "Option Strict Source Route")
+    # IPv4 unexpired Source Route Headers are tested in ICMP Generation cases (4.4)
 
     # IPv4 Requires Fragmentation - DF Bit Set is tested in ICMP Generation cases (4.4)
 
@@ -1144,6 +1146,24 @@ def sec_4_4():
     send_pkt = IP(dst=str(test.public_ipv6_xlate),src=str(test.public_ipv4),flags="DF",len=1480+20,proto=16) / Raw(expect_data)
     test.send_and_check(send_pkt,icmp4_val, "Frag Required and DF Bit Set")
 
+    # An unexpired source route must be discarded with ICMPv4
+    # Destination Unreachable, Source Route Failed (type 3, code 5)
+    expect_type = 3
+    expect_code = 5
+    # LSRR: the kernel forwards this to Tayga unmodified,
+    # with the whole route (pointer=4) still remaining
+    expect_data = randbytes(128)
+    send_pkt = IP(dst=str(test.public_ipv6_xlate),src=str(test.public_ipv4),proto=16,options=IPOption_LSRR(routers=[str(test.icmp_router_ipv4)])) / Raw(expect_data)
+    test.send_and_check(send_pkt,icmp4_val, "Option Loose Source Route")
+
+    # SSRR: the kernel rejects a strict route if the destination is not itself,
+    # so address it to the kernel (tun0) with Tayga's destination as next hop.
+    # The kernel consumes that hop, leaving one hop unexpired at Tayga
+    expect_data = randbytes(128)
+    send_pkt = IP(dst=str(test.test_sys_ipv4),src=str(test.public_ipv4),proto=16,options=IPOption_SSRR(routers=[str(test.public_ipv6_xlate),str(test.icmp_router_ipv4)])) / Raw(expect_data)
+    test.send_and_check(send_pkt,icmp4_val, "Option Strict Source Route")
+
+
 
     # Packets embedded in an ICMPv4 error. The outer message is a valid error which
     # translates normally (see sec_4_3), so translation proceeds to the inner packet.
@@ -1386,6 +1406,7 @@ def sec_5_1():
     global expect_type
     global expect_code
     global expect_ptr
+    global expect_proto
     
     expect_sa = test.public_ipv6_xlate
     expect_da = test.public_ipv4
@@ -1447,7 +1468,7 @@ def sec_5_1():
     expect_class = ICMPv6ParamProblem()
     expect_type = 4
     expect_code = 0
-    expect_ptr = 44
+    expect_ptr = 43
     expect_sa = test.tayga_ipv6
     expect_da = test.public_ipv6
     expect_ref = IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6),plen=72+8) / IPv6ExtHdrRouting(nh=16,segleft=4,type=253) / Raw(randbytes(72))
@@ -1462,7 +1483,7 @@ def sec_5_1():
     test.send_and_check(expect_ref,ip_val, "Hop-By-Hop + Dest + Routing Option")
  
     # Multiple IPv6 Option Headers w/ routing segments remaining
-    expect_ptr = 52
+    expect_ptr = 51
     expect_sa = test.tayga_ipv6
     expect_da = test.public_ipv6
     expect_ref = IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6),plen=72+8+8) / IPv6ExtHdrHopByHop() / IPv6ExtHdrRouting(nh=16,segleft=4,type=253) / Raw(randbytes(72))
@@ -1482,6 +1503,32 @@ def sec_5_1():
     test.send_and_check(expect_ref,ip_val, "Last Fragment")
     expect_ref = IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6),plen=1448) / IPv6ExtHdrFragment(nh=16,offset=1440,id=69,m=1) / Raw(randbytes(1440))
     test.send_and_check(expect_ref,ip_val, "Middle Fragment")
+
+    # Option headers after fragment headers (should be handled the same as without fragment header)
+    # Need to force expected proto to 16 since validator assumes correct ordering
+    expect_proto = 16
+    expect_ref = IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6),plen=72+8+8) / IPv6ExtHdrFragment(offset=0,id=69,m=1) / IPv6ExtHdrHopByHop(nh=16) / Raw(randbytes(72))
+    test.send_and_check(expect_ref,ip_val, "Fragment + Hop-By-Hop Option")
+    expect_ref = IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6),plen=72+8+8) / IPv6ExtHdrFragment(offset=0,id=69,m=1) / IPv6ExtHdrDestOpt(nh=16) / Raw(randbytes(72))
+    test.send_and_check(expect_ref,ip_val, "Fragment + Destination Option")
+    expect_ref = IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6),plen=72+8+8) / IPv6ExtHdrFragment(offset=0,id=69,m=1) / IPv6ExtHdrRouting(nh=16,segleft=0,type=253) / Raw(randbytes(72))
+    test.send_and_check(expect_ref,ip_val, "Fragment + Routing Option")
+    expect_proto = None
+
+    # Packets with multiple fragments are silently dropped
+    expect_ref = IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6),plen=72+8+8) / IPv6ExtHdrFragment(offset=0,id=69,m=1) /IPv6ExtHdrFragment(nh=16,offset=0,id=67,m=1) / Raw(randbytes(72))
+    test.send_and_none(expect_ref,"Fragment + Fragment")
+
+    # Routing Header w/ Segments Left should kick back even after the fragment
+    expect_class = ICMPv6ParamProblem()
+    expect_type = 4
+    expect_code = 0
+    expect_ptr = 43
+    expect_sa = test.tayga_ipv6
+    expect_da = test.public_ipv6
+    expect_ref = IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6),plen=72+8+8) / IPv6ExtHdrFragment(offset=0,id=69,m=1) / IPv6ExtHdrRouting(nh=16,segleft=4,type=253) / Raw(randbytes(72))
+    test.send_and_check(expect_ref,icmp6_val, "Fragment + Routing w/ segments left")
+
     # Illegal Addresses are covered by addressing test suite
 
     test.section("IPv6 to IPv4 Translation (RFC 7915 5.1)")
@@ -1491,6 +1538,7 @@ def sec_5_1():
 def sec_5_2():
     global test
     global expect_sa
+    global expect_da
     global expect_id
     global expect_type
     global expect_seq
@@ -1504,6 +1552,7 @@ def sec_5_2():
 
     #Expected address is same for all tests
     expect_sa = test.public_ipv6_xlate
+    expect_da = test.public_ipv4
     expect_ptr = -1
     
     ####
@@ -2139,4 +2188,4 @@ time.sleep(1)
 
 test.cleanup()
 #Print test report (expected pass/fail count)
-test.report(273,1)
+test.report(279,1)

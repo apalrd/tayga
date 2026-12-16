@@ -100,6 +100,15 @@ struct tun_pi {
 #define ICMP_PARAMPROB_ERRATPTR 0
 #endif
 
+/* These ones are lacking in musl */
+#ifndef IPV6_VERSION
+#define IPV6_VERSION 0x60
+#endif
+
+#ifndef IPV6_VERSION_MASK
+#define IPV6_VERSION_MASK 0xf0
+#endif
+
 /* Configuration knobs */
 
 /* Number of seconds of silence before a map ages out of the cache */
@@ -373,13 +382,14 @@ enum {
 
 
 /* Macros and static functions */
-
-#if __BYTE_ORDER == __BIG_ENDIAN
+#if defined(__BYTE_ORDER__) &&  __BYTE_ORDER__== __ORDER_BIG_ENDIAN__
 #  define BIG_LITTLE(x, y) (x)
-#elif __BYTE_ORDER == __LITTLE_ENDIAN
+#elif defined(__BYTE_ORDER__) &&  __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
 #  define BIG_LITTLE(x, y) (y)
-#else
-# error Unsupported byte order
+#elif defined(__BYTE_ORDER__) &&  __BYTE_ORDER__ == __ORDER_PDP_ENDIAN__
+# error How did you compile Tayga on a PDP-endian machine?
+#elif defined(__FreeBSD__)
+# error Unsupported or Unknown byte order
 #endif
 
 /* Get a pointer to the object containing x, which is of type "type" and

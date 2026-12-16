@@ -555,6 +555,58 @@ void test_config_read(void) {
     expect(config_read(conffile),"Failed");
     test_reset();
 
+    /* Test Case - map invalid v4 mask low */
+    if(!print_fail_only) printf("TEST CASE: map invalid v4 mask low\n");
+    fd = fopen(conffile,"w");
+    expect((long)fd,"fopen");
+    if(!fd) return;
+    testcase = "map 192.168.254.0/-6 2001:db8::/116\n";
+    fwrite(testcase,strlen(testcase),1,fd);
+    fclose(fd);
+    
+    config_init();
+    expect(config_read(conffile),"Failed");
+    test_reset();
+
+    /* Test Case - map invalid v4 mask high */
+    if(!print_fail_only) printf("TEST CASE: map invalid v4 mask high\n");
+    fd = fopen(conffile,"w");
+    expect((long)fd,"fopen");
+    if(!fd) return;
+    testcase = "map 192.168.254.0/67 2001:db8::/116\n";
+    fwrite(testcase,strlen(testcase),1,fd);
+    fclose(fd);
+    
+    config_init();
+    expect(config_read(conffile),"Failed");
+    test_reset();
+
+    /* Test Case - map invalid v6 mask low */
+    if(!print_fail_only) printf("TEST CASE: map invalid v6 mask low\n");
+    fd = fopen(conffile,"w");
+    expect((long)fd,"fopen");
+    if(!fd) return;
+    testcase = "map 192.168.254.0/24 2001:db8::/-8\n";
+    fwrite(testcase,strlen(testcase),1,fd);
+    fclose(fd);
+    
+    config_init();
+    expect(config_read(conffile),"Failed");
+    test_reset();
+
+    /* Test Case - map invalid v6 mask high */
+    if(!print_fail_only) printf("TEST CASE: map invalid v6 mask high\n");
+    fd = fopen(conffile,"w");
+    expect((long)fd,"fopen");
+    if(!fd) return;
+    testcase = "map 192.168.254.0/24 2001:db8::/6969\n";
+    fwrite(testcase,strlen(testcase),1,fd);
+    fclose(fd);
+    
+    config_init();
+    expect(config_read(conffile),"Failed");
+    test_reset();
+
     /* Test Case - v4 has reserved addr */
     if(!print_fail_only) printf("TEST CASE: map reserved 4\n");
     fd = fopen(conffile,"w");
@@ -652,6 +704,19 @@ void test_config_read(void) {
     expect((long)fd,"fopen");
     if(!fd) return;
     testcase = "dynamic-pool 192.168.100.1/32\n";
+    fwrite(testcase,strlen(testcase),1,fd);
+    fclose(fd);
+    
+    config_init();
+    expect(config_read(conffile),"Failed");
+    test_reset();
+
+    /* Test Case - dyn pool /4 */
+    if(!print_fail_only) printf("TEST CASE: dynamic pool /4\n");
+    fd = fopen(conffile,"w");
+    expect((long)fd,"fopen");
+    if(!fd) return;
+    testcase = "dynamic-pool 10.0.0.0/4\n";
     fwrite(testcase,strlen(testcase),1,fd);
     fclose(fd);
     

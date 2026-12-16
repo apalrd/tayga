@@ -1,8 +1,8 @@
 #ifndef __TAYGA_VERSION_H__
 #define __TAYGA_VERSION_H__
 
-#define TAYGA_VERSION "0.9.6-15-g1fcb318-dirty"
-#define TAYGA_BRANCH  "heads/dev-gcfg-static-dirty"
-#define TAYGA_COMMIT  "1fcb31833c6b8ad8b9b65482b9a858481de31fcb"
+#define TAYGA_VERSION "0.9.6-48-g08d8ba2-dirty"
+#define TAYGA_BRANCH  "heads/dev-audit-dirty"
+#define TAYGA_COMMIT  "08d8ba23aca4cee431a1842f6621096b8c2fe9df"
 
 #endif /* #ifndef __TAYGA_VERSION_H__ */

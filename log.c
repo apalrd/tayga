@@ -160,7 +160,8 @@ int journal_init(const char *ident) {
     if (ident == NULL)
         return -EINVAL;
 
-    int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    /* NONBLOCK: a stalled journald must drop log lines, not stall packet workers */
+    int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
     if (fd < 0)
         return -errno;
 
@@ -176,7 +177,7 @@ int journal_init(const char *ident) {
 
 /* Close the systemd journal. Not threadsafe. */
 void journal_cleanup(void) {
-    close(journal_fd);
+    if(journal_fd >= 0) close(journal_fd);
     journal_fd = -1;
 }
 

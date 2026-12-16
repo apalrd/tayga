@@ -214,6 +214,8 @@ class test_env:
             print("Enabling IPv4 and IPv6 forwarding")
         subprocess.run(["sysctl", "-w", "net.ipv4.conf.all.forwarding=1"], check=True)
         subprocess.run(["sysctl", "-w", "net.ipv6.conf.all.forwarding=1"], check=True)
+        # Accept IPv4 source routed packets (needed to deliver them to tayga)
+        subprocess.run(["sysctl", "-w", "net.ipv4.conf.all.accept_source_route=1"], check=True)
 
     def setup_nat64(self):
         if self.debug:
@@ -296,6 +298,8 @@ class test_env:
         tun = TunTapInterface(iface="tun0", mode_tun=True, strip_packet_info=False)
         tun_index = ipr.link_lookup(ifname="tun0")[0]
         ipr.link("set", index=tun_index, state="up")
+        # Must be set on the ingress interface as well as "all"
+        subprocess.run(["sysctl", "-w", "net.ipv4.conf.tun0.accept_source_route=1"], check=True)
         ipr.link("set", index=tun_index, mtu=self.mtu)
         ipr.addr("add", index=tun_index, address=str(self.test_sys_ipv4), mask=24)
         ipr.addr("add", index=tun_index, address=str(self.test_sys_ipv6), mask=64)

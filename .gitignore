@@ -18,4 +18,6 @@ latex/*
 callgrind*
 unit_conffile
 unit_conffile.conf
+unit_nat64
+unit_nat64.conf
 tayga.map

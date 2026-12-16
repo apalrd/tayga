@@ -217,7 +217,7 @@ static void host_send_icmp4(uint8_t tos, struct in_addr *src,
 		struct in_addr *dest, struct icmp6_hdr *icmp,
 		uint8_t *data, uint32_t data_len)
 {
-	struct ip4_icmp header;
+	struct ip4_icmp header = {0};
 	struct iovec iov[2];
 
 	TUN_SET_PROTO(&header.pi,  ETH_P_IP);
@@ -250,7 +250,7 @@ static void host_send_icmp4(uint8_t tos, struct in_addr *src,
 static void host_send_icmp4_error(uint8_t type, uint8_t code, uint32_t word,
 		struct pkt *orig)
 {
-	struct icmp6_hdr icmp;
+	struct icmp6_hdr icmp = {0};
 	uint32_t orig_len;
 
 	/* Don't send ICMP errors in response to ICMP messages other than
@@ -374,7 +374,10 @@ static int xlate_payload_4to6(struct pkt *p, struct ip6_hdr *ip6, int em)
 	/* TCP */
 	case IPPROTO_TCP:
 		if (p->data_len < 20) {
-			if (!em) log_pkt4(LOG_OPT_DROP,p,"Insufficient payload length for TCP Header");
+			/* For em packets, do not drop, ignore checksum adjustment */
+			if(em) return ERROR_NONE;
+			/* For non-em packets enforce length */
+			log_pkt4(LOG_OPT_DROP,p,"Insufficient payload length for TCP Header");
 			return ERROR_DROP;
 		}
 		tck = (uint16_t *)(p->data + 16);
@@ -393,7 +396,7 @@ static int xlate_payload_4to6(struct pkt *p, struct ip6_hdr *ip6, int em)
 
 static void xlate_4to6_data(struct pkt *p)
 {
-	struct ip6_data header;
+	struct ip6_data header = {0};
 	struct iovec iov[2];
 	int no_frag_hdr = 0;
 	uint16_t off = ntohs(p->ip4->ip_off);
@@ -513,7 +516,7 @@ static void xlate_4to6_data(struct pkt *p)
 	}
 }
 
-static int parse_ip4(struct pkt *p)
+static int parse_ip4(struct pkt *p,int em)
 {
 	p->ip4 = (struct ip *)(p->data);
 
@@ -533,6 +536,22 @@ static int parse_ip4(struct pkt *p)
 			(validate_ip4_addr(&p->ip4->ip_dst) == ERROR_DROP)) {
 		log_pkt4(LOG_OPT_DROP,p,"IP Header Invalid");
 		return ERROR_DROP;
+	}
+
+	/* Read option headers if there are additional bytes in the IP header */
+	const uint8_t *o = (const uint8_t *)p->ip4 + sizeof(struct ip);
+	size_t left = p->header_len - sizeof(struct ip);
+	while (left > 0) {
+		uint8_t type = o[0];
+		if (type == IPOPT_EOL) break;
+		if (type == IPOPT_NOP) { o++; left--; continue; }
+		if (left < 2 || o[1] < 2 || o[1] > left) break;      /* malformed: stop scanning */
+		/* Source Specific Routes shall be discarded per RFC7915 4.1, but only for non-em packets */
+		if ((type == IPOPT_LSRR || type == IPOPT_SSRR) && o[1] >= 3 && o[2] <= o[1] && !em) {
+			host_send_icmp4_error(ICMP_UNREACH, ICMP_UNREACH_SRCFAIL, 0, p);
+			return ERROR_DROP;
+		}
+		left -= o[1]; o += o[1];
 	}
 
 	if (p->data_len > ntohs(p->ip4->ip_len))
@@ -593,7 +612,7 @@ static unsigned int est_mtu(unsigned int too_big)
 
 static void xlate_4to6_icmp_error(struct pkt *p)
 {
-	struct ip6_error header;
+	struct ip6_error header = {0};
 	struct iovec iov[2];
 	struct pkt p_em;
 	uint32_t mtu;
@@ -617,7 +636,7 @@ static void xlate_4to6_icmp_error(struct pkt *p)
 		}
 	}
 
-	if (parse_ip4(&p_em) < 0) {
+	if (parse_ip4(&p_em,1) < 0) {
 		log_pkt4(LOG_OPT_DROP,p,"Failed to parse em packet");
 		return;
 	}
@@ -775,7 +794,7 @@ static void xlate_4to6_icmp_error(struct pkt *p)
 
 void handle_ip4(struct pkt *p)
 {
-	if (parse_ip4(p) < 0) return; //error already logged
+	if (parse_ip4(p,0) < 0) return; //error already logged
 	if (p->ip4->ip_ttl == 0 ||
 			ip_checksum(p->ip4, p->header_len) ||
 			p->header_len + p->data_len != ntohs(p->ip4->ip_len)) {
@@ -815,7 +834,7 @@ static void host_send_icmp6(uint8_t tc, struct in6_addr *src,
 		struct in6_addr *dest, struct icmp6_hdr *icmp,
 		uint8_t *data, uint32_t data_len)
 {
-	struct ip6_icmp header;
+	struct ip6_icmp header = {0};
 	struct iovec iov[2];
 
 	TUN_SET_PROTO(&header.pi,  ETH_P_IPV6);
@@ -844,7 +863,7 @@ static void host_send_icmp6(uint8_t tc, struct in6_addr *src,
 static void host_send_icmp6_error(uint8_t type, uint8_t code, uint32_t word,
 				struct pkt *orig)
 {
-	struct icmp6_hdr icmp;
+	struct icmp6_hdr icmp = {0};
 	uint32_t orig_len;
 
 	/* Don't send ICMP errors in response to ICMP messages other than
@@ -886,8 +905,8 @@ static void host_handle_icmp6(struct pkt *p)
 static void xlate_header_6to4(struct pkt *p, struct ip *ip4,
 		int payload_length)
 {
-	ip4->ip_v = 4;
-	ip4->ip_hl = 5;
+	ip4->ip_v = IPVERSION;
+	ip4->ip_hl = sizeof(struct ip) / 4;
 	ip4->ip_tos = (ntohl(p->ip6->ip6_flow) >> 20) & 0xff;
 	ip4->ip_len = htons(sizeof(struct ip) + payload_length);
 	/* Have an IPv6 fragment header, translate to a v4 fragment */
@@ -900,7 +919,7 @@ static void xlate_header_6to4(struct pkt *p, struct ip *ip4,
 		/* Always clear DF bit */
 		ip4->ip_off &= ~htons(IP_DF);
 	/* Smol packets can be fragmented downstream */
-	} else if (p->header_len + payload_length <= MTU_MIN) {
+	} else if ((int)sizeof(struct ip) + payload_length <= (int)(MTU_MIN - sizeof(struct ip))) {
 		/* Need to generate a psuedo-random ident value
 		 * A simple counter is not secure enough
 		 * However, it doesn't actually seem to be that random in practice
@@ -989,7 +1008,7 @@ static int xlate_payload_6to4(struct pkt *p, struct ip *ip4, int em)
 
 static void xlate_6to4_data(struct pkt *p)
 {
-	struct ip4_data header;
+	struct ip4_data header = {0};
 	int ret;
 	struct iovec iov[2];
 
@@ -1068,56 +1087,69 @@ static int parse_ip6(struct pkt *p,int em)
 	p->data += sizeof(struct ip6_hdr);
 	p->data_len -= sizeof(struct ip6_hdr);
 
+	/* Limit data size to payload size from IP header */
 	if (p->data_len > ntohs(p->ip6->ip6_plen))
 		p->data_len = ntohs(p->ip6->ip6_plen);
 
+	/* Walk header chain to discard non-translatable headers */
 	while (p->data_proto == IPPROTO_HOPOPTS || 
 		   p->data_proto == IPPROTO_ROUTING ||
-		   p->data_proto == IPPROTO_DSTOPTS) {
-		if (p->data_len < 2) {
-			if(!em) log_pkt6(LOG_OPT_DROP,p,"Extension Header Invalid Length");
-			return ERROR_DROP;
-		}
-		hdr_len = (p->data[1] + 1) * 8;
-		if (p->data_len < hdr_len) {
-			if(!em) log_pkt6(LOG_OPT_DROP,p,"Extension Header Invalid Length");
-			return ERROR_DROP;
-		}
-		/* If it's a routing header, extract segments left
-		 * We will drop the packet, but need to finish parsing it first
-		 */
-		if(p->data_proto == IPPROTO_ROUTING)
-			seg_left = ((struct ip6_rthdr *)p)->ip6r_segleft;
-		if(!seg_left) seg_ptr += hdr_len;
+		   p->data_proto == IPPROTO_DSTOPTS ||
+		   p->data_proto == IPPROTO_FRAGMENT) {
 
-		/* Extract next header from extension header */
-		p->data_proto = p->data[0];
-		p->data += hdr_len;
-		p->data_len -= hdr_len;
-		p->header_len += hdr_len;
-	}
+		/* Check for Fragment Headers and process them */
+		if (p->data_proto == IPPROTO_FRAGMENT) {
+			/* If frag is already set, then we have multiple fragment headers */
+			if (p->ip6_frag) {
+				if(!em) log_pkt6(LOG_OPT_DROP,p,"Fragment Header Defined Multiple Times");
+				return ERROR_DROP;
+			}
+			if (p->data_len < sizeof(struct ip6_frag)) {
+				if(!em) log_pkt6(LOG_OPT_DROP,p,"Fragment Header Invalid Length");
+				return ERROR_DROP;
+			}
+			p->ip6_frag = (struct ip6_frag *)p->data;
+			p->data_proto = p->ip6_frag->ip6f_nxt;
+			p->data += sizeof(struct ip6_frag);
+			p->data_len -= sizeof(struct ip6_frag);
+			p->header_len += sizeof(struct ip6_frag);
 
-	if (p->data_proto == IPPROTO_FRAGMENT) {
-		if (p->ip6_frag || p->data_len < sizeof(struct ip6_frag)) {
-			if(!em) log_pkt6(LOG_OPT_DROP,p,"Fragment Header Invalid Length");
-			return ERROR_DROP;
-		}
-		p->ip6_frag = (struct ip6_frag *)p->data;
-		p->data_proto = p->ip6_frag->ip6f_nxt;
-		p->data += sizeof(struct ip6_frag);
-		p->data_len -= sizeof(struct ip6_frag);
-		p->header_len += sizeof(struct ip6_frag);
+			if ((p->ip6_frag->ip6f_offlg & IP6F_MORE_FRAG) &&
+					(p->data_len & 0x7)) {
+				if(!em) log_pkt6(LOG_OPT_DROP,p,"Fragment Misaligned");
+				return ERROR_DROP;
+			}
 
-		if ((p->ip6_frag->ip6f_offlg & IP6F_MORE_FRAG) &&
-				(p->data_len & 0x7)) {
-			if(!em) log_pkt6(LOG_OPT_DROP,p,"Fragment Misaligned");
-			return ERROR_DROP;
-		}
+			if ((uint32_t)ntohs((p->ip6_frag->ip6f_offlg & IP6F_OFF_MASK)) +
+					p->data_len > IP_MAXPACKET) {
+				if(!em) log_pkt6(LOG_OPT_DROP,p,"Fragment Reassembly exceeds max size");
+				return ERROR_DROP;
+			}
+		} else {
+			/* Otherwise, it's an extension header we should drop */
+			if (p->data_len < 2) {
+				if(!em) log_pkt6(LOG_OPT_DROP,p,"Extension Header Invalid Length");
+				return ERROR_DROP;
+			}
+			hdr_len = (p->data[1] + 1) * 8;
+			if (p->data_len < hdr_len) {
+				if(!em) log_pkt6(LOG_OPT_DROP,p,"Extension Header Invalid Length");
+				return ERROR_DROP;
+			}
+			/* If it's a routing header, extract segments left
+			* We will drop the packet, but need to finish parsing it first
+			*/
+			if(p->data_proto == IPPROTO_ROUTING)
+				seg_left = ((struct ip6_rthdr *)p->data)->ip6r_segleft;
+			
+			/* Count headers until we reach a Routing Header with Segments Left to get the pointer */
+			if(!seg_left) seg_ptr += hdr_len;
 
-		if ((uint32_t)ntohs((p->ip6_frag->ip6f_offlg & IP6F_OFF_MASK)) +
-				p->data_len > IP_MAXPACKET) {
-			if(!em) log_pkt6(LOG_OPT_DROP,p,"Fragment Reassembly exceeds max size");
-			return ERROR_DROP;
+			/* Extract next header from extension header */
+			p->data_proto = p->data[0];
+			p->data += hdr_len;
+			p->data_len -= hdr_len;
+			p->header_len += hdr_len;
 		}
 	}
 
@@ -1140,9 +1172,9 @@ static int parse_ip6(struct pkt *p,int em)
 	 * kick back a Parameter Problem pointing to the seg field
 	 */
 	if(seg_left && !em) {
-		seg_ptr += 4;
+		seg_ptr += 3;
 		log_pkt6(LOG_OPT_REJECT,p,"Routing Header with Segments Left");
-		host_send_icmp6_error(ICMP6_PARAM_PROB, ICMP6_DST_UNREACH_NOROUTE, seg_ptr, p);
+		host_send_icmp6_error(ICMP6_PARAM_PROB, ICMP6_PARAMPROB_HEADER, seg_ptr, p);
 		return ERROR_DROP;
 	}
 
@@ -1151,7 +1183,7 @@ static int parse_ip6(struct pkt *p,int em)
 
 static void xlate_6to4_icmp_error(struct pkt *p)
 {
-	struct ip4_error header;
+	struct ip4_error header = {0};
 	struct iovec iov[2];
 	struct pkt p_em;
 	uint32_t mtu;
