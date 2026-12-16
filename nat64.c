@@ -919,7 +919,7 @@ static void xlate_header_6to4(struct pkt *p, struct ip *ip4,
 		/* Always clear DF bit */
 		ip4->ip_off &= ~htons(IP_DF);
 	/* Smol packets can be fragmented downstream */
-	} else if (p->header_len + payload_length <= MTU_MIN) {
+	} else if ((int)sizeof(struct ip) + payload_length <= (int)(MTU_MIN - sizeof(struct ip))) {
 		/* Need to generate a psuedo-random ident value
 		 * A simple counter is not secure enough
 		 * However, it doesn't actually seem to be that random in practice
