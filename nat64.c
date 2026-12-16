@@ -548,7 +548,7 @@ static int parse_ip4(struct pkt *p,int em)
 		if (left < 2 || o[1] < 2 || o[1] > left) break;      /* malformed: stop scanning */
 		/* Source Specific Routes shall be discarded per RFC7915 4.1, but only for non-em packets */
 		if ((type == IPOPT_LSRR || type == IPOPT_SSRR) && o[1] >= 3 && o[2] <= o[1] && !em) {
-			host_send_icmp4_error(ICMP_UNREACH, ICMP_SR_FAILED, 0, p);
+			host_send_icmp4_error(ICMP_UNREACH, ICMP_UNREACH_SRCFAIL, 0, p);
 			return ERROR_DROP;
 		}
 		left -= o[1]; o += o[1];
