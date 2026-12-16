@@ -137,17 +137,15 @@ int is_private_ip4_addr(const struct in_addr *a)
  * @param mask Pointer to return mask
  * @param addr Pointer to address
  * @param len length in bits of IPv4 mask
- * @returns -1 if address has host bits of mask set
+ * @returns -1 if address has host bits of mask set or length is invalid
  */
 int calc_ip4_mask(struct in_addr *mask, const struct in_addr *addr, int len)
 {
-	if (len == 32) {
-		mask->s_addr = 0xffffffff;
-		return 0;
-	}
-	mask->s_addr = htonl(~(0xffffffff >> len));
-	if (addr && (addr->s_addr & ~mask->s_addr))
+	if (len < 0 || len > 32)
 		return -1;
+	mask->s_addr = len ? htonl(0xffffffffu << (32 - len)) : 0;
+	if (addr && (addr->s_addr & ~mask->s_addr))
+		return -1;               /* host bits set */
 	return 0;
 }
 
@@ -157,41 +155,19 @@ int calc_ip4_mask(struct in_addr *mask, const struct in_addr *addr, int len)
  * @param mask Pointer to return mask
  * @param addr Pointer to address
  * @param len length in bits of IPv6 mask
- * @returns -1 if address has host bits of mask set
+ * @returns -1 if address has host bits of mask set or length is invalid
  */
 int calc_ip6_mask(struct in6_addr *mask, const struct in6_addr *addr, int len)
 {
-	if (len > 32) {
-		mask->s6_addr32[0] = ~0;
-		if (len > 64) {
-			mask->s6_addr32[1] = ~0;
-			if (len > 96) {
-				mask->s6_addr32[2] = ~0;
-				mask->s6_addr32[3] =
-					htonl(~((1 << (128 - len)) - 1));
-			} else {
-				mask->s6_addr32[2] =
-					htonl(~((1 << (96 - len)) - 1));
-				mask->s6_addr32[3] = 0;
-			}
-		} else {
-			mask->s6_addr32[1] = htonl(~((1 << (64 - len)) - 1));
-			mask->s6_addr32[2] = 0;
-			mask->s6_addr32[3] = 0;
-		}
-	} else {
-		mask->s6_addr32[0] = htonl(~((1 << (32 - len)) - 1));
-		mask->s6_addr32[1] = 0;
-		mask->s6_addr32[2] = 0;
-		mask->s6_addr32[3] = 0;
-	}
-	if (!addr)
-		return 0;
-	if ((addr->s6_addr32[0] & ~mask->s6_addr32[0]) ||
-			(addr->s6_addr32[1] & ~mask->s6_addr32[1]) ||
-			(addr->s6_addr32[2] & ~mask->s6_addr32[2]) ||
-			(addr->s6_addr32[3] & ~mask->s6_addr32[3]))
+	if (len < 0 || len > 128)
 		return -1;
+	memset(mask, 0, sizeof(*mask));
+	for (int i = 0, l = len; i < 16 && l > 0; i++, l -= 8)
+		mask->s6_addr[i] = l >= 8 ? 0xff : (uint8_t)(0xff << (8 - l));
+	if (addr)
+		for (int i = 0; i < 16; i++)
+			if (addr->s6_addr[i] & ~mask->s6_addr[i])
+				return -1;
 	return 0;
 }
 
