@@ -25,9 +25,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - arch: amd64
+          # Glibc - tested on Ubuntu directly
+          - arch: amd64-glibc
             os: ubuntu-26.04
-          - arch: arm64
+          - arch: arm64-glibc
             os: ubuntu-26.04-arm
           # Big-endian: s390x cross-compiled and executed via qemu-user.
           # The test runner itself (python/scapy/netns) stays native amd64;
@@ -35,6 +36,14 @@ jobs:
           - arch: s390x
             os: ubuntu-26.04
             big_endian: true
+          # musl libc: tayga is built and unit tested inside Alpine, linked
+          # statically so the same binary runs the integration tests on Ubuntu.
+          - arch: amd64-musl
+            os: ubuntu-26.04
+            musl: true
+          - arch: arm64-musl
+            os: ubuntu-26.04-arm
+            musl: true
     steps:
       - uses: actions/checkout@v4
         with:
@@ -42,8 +51,28 @@ jobs:
 
       # amd64 / arm64 native build
       - name: run build and unit tests
-        if: ${{ !matrix.big_endian }}
+        if: ${{ !matrix.big_endian && !matrix.musl }}
         run: make && make test
+
+      # musl native build, in a container
+      # IS_GCC= turns off sanitizers and coverage, which Alpine's gcc does not support
+      - name: run build and unit tests (musl, static)
+        if: ${{ matrix.musl }}
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src alpine:3.25 sh -euxc '
+            apk add --no-cache build-base linux-headers git
+            git config --global --add safe.directory /src
+            make static
+            make test IS_GCC=
+          '
+      - name: verify tayga is statically linked
+        if: ${{ matrix.musl }}
+        run: |
+          file tayga
+          if readelf -l tayga | grep -q INTERP; then
+            echo "tayga is dynamically linked"
+            exit 1
+          fi
 
       # qemu big endian build
       - name: install cross toolchain and qemu-user
@@ -70,7 +99,7 @@ jobs:
 
       # Skipping unit tests because fuzzing test doesn't properly use ntoh / hton and crashes
 
-      # This is the same for both cases 
+      # This is the same for all cases
       - name: install deps
         run: sudo apt-get install -y python3-pyroute2 python3-scapy
 
@@ -82,7 +111,7 @@ jobs:
         if: ${{ matrix.big_endian }}
         run: sudo QEMU_LD_PREFIX=/usr/s390x-linux-gnu make integration
 
-      # This is the same for both cases
+      # This is the same for all cases
       - uses: actions/upload-artifact@v4
         with:
           name: results-${{ matrix.arch }}
