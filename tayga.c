@@ -548,11 +548,21 @@ int main(int argc, char **argv)
 	}
 
 	if (gr) {
+		/* User has directly specified a group */
 		if (setregid(gr->gr_gid, gr->gr_gid) < 0 ||
 				setregid(gr->gr_gid, gr->gr_gid) < 0 ||
 				setgroups(1, &gr->gr_gid) < 0) {
 			slog(LOG_CRIT, "Error: cannot set gid to %d: %s\n",
 					gr->gr_gid, strerror(errno));
+			exit(1);
+		}
+	} else if(pw) {
+		/* User has specified a user only, so use the user's group */
+		if (setregid(pw->pw_gid, pw->pw_gid) < 0 ||
+				setregid(pw->pw_gid, pw->pw_gid) < 0 ||
+				setgroups(1, &pw->pw_gid) < 0) {
+			slog(LOG_CRIT, "Error: cannot set user's gid to %d: %s\n",
+					pw->pw_gid, strerror(errno));
 			exit(1);
 		}
 	}
