@@ -518,6 +518,8 @@ static void xlate_4to6_data(struct pkt *p)
 
 static int parse_ip4(struct pkt *p,int em)
 {
+	int srcrt = 0;
+
 	p->ip4 = (struct ip *)(p->data);
 
 	/* Not long enough for IPv4 header */
@@ -538,6 +540,15 @@ static int parse_ip4(struct pkt *p,int em)
 		return ERROR_DROP;
 	}
 
+	/* Checks which only apply to packets we forward, not em packets
+	 * (em packets may be truncated, and their TTL / checksum are not ours to judge) */
+	if (!em && (p->ip4->ip_ttl == 0 ||
+			ip_checksum(p->ip4, p->header_len) ||
+			p->data_len < ntohs(p->ip4->ip_len))) {
+		log_pkt4(LOG_OPT_DROP,p,"IP Header Invalid");
+		return ERROR_DROP;
+	}
+
 	/* Read option headers if there are additional bytes in the IP header */
 	const uint8_t *o = (const uint8_t *)p->ip4 + sizeof(struct ip);
 	size_t left = p->header_len - sizeof(struct ip);
@@ -546,10 +557,11 @@ static int parse_ip4(struct pkt *p,int em)
 		if (type == IPOPT_EOL) break;
 		if (type == IPOPT_NOP) { o++; left--; continue; }
 		if (left < 2 || o[1] < 2 || o[1] > left) break;      /* malformed: stop scanning */
-		/* Source Specific Routes shall be discarded per RFC7915 4.1, but only for non-em packets */
+		/* Source Specific Routes shall be discarded per RFC7915 4.1, but only for non-em packets.
+		 * The error is sent once parsing is complete, as p is not yet adjusted here. */
 		if ((type == IPOPT_LSRR || type == IPOPT_SSRR) && o[1] >= 3 && o[2] <= o[1] && !em) {
-			host_send_icmp4_error(ICMP_UNREACH, ICMP_UNREACH_SRCFAIL, 0, p);
-			return ERROR_DROP;
+			srcrt = 1;
+			break;
 		}
 		left -= o[1]; o += o[1];
 	}
@@ -592,7 +604,20 @@ static int parse_ip4(struct pkt *p,int em)
 		}
 	}
 
-	return 0;
+	if (!em && p->icmp && ip_checksum(p->data, p->data_len)) {
+		log_pkt4(LOG_OPT_DROP,p,"ICMP Checksum is invalid");
+		return ERROR_DROP;
+	}
+
+	/* Unexpired source route: packet is fully parsed, so p now describes
+	 * exactly the received datagram and can be quoted in the error */
+	if (srcrt) {
+		log_pkt4(LOG_OPT_REJECT,p,"Unexpired Source Route");
+		host_send_icmp4_error(ICMP_UNREACH, ICMP_UNREACH_SRCFAIL, 0, p);
+		return ERROR_DROP;
+	}
+
+	return ERROR_NONE;
 }
 
 /* Estimates the most likely MTU of the link that the datagram in question was
@@ -795,17 +820,6 @@ static void xlate_4to6_icmp_error(struct pkt *p)
 void handle_ip4(struct pkt *p)
 {
 	if (parse_ip4(p,0) < 0) return; //error already logged
-	if (p->ip4->ip_ttl == 0 ||
-			ip_checksum(p->ip4, p->header_len) ||
-			p->header_len + p->data_len != ntohs(p->ip4->ip_len)) {
-		log_pkt4(LOG_OPT_DROP,p,"IP Header Invalid");
-		return;
-	}
-
-	if (p->icmp && ip_checksum(p->data, p->data_len)) {
-		log_pkt4(LOG_OPT_DROP,p,"ICMP Checksum is invalid");
-		return;
-	}
 
 	/* Packet for ourselves*/
 	if (p->ip4->ip_dst.s_addr == gcfg.local_addr4.s_addr) {
