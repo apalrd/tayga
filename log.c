@@ -161,7 +161,7 @@ int journal_init(const char *ident) {
         return -EINVAL;
 
     /* NONBLOCK: a stalled journald must drop log lines, not stall packet workers */
-	int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+    int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
     if (fd < 0)
         return -errno;
 
