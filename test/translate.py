@@ -1489,6 +1489,15 @@ def sec_5_1():
     expect_ref = IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6),plen=72+8+8) / IPv6ExtHdrHopByHop() / IPv6ExtHdrRouting(nh=16,segleft=4,type=253) / Raw(randbytes(72))
     test.send_and_check(expect_ref,icmp6_val, "Hop-By-Hop + Routing Segments Left Option")
 
+    # Multiple Routing headers: one with segments left must not be masked by
+    # a later one with no segments left. Pointer is to the first one's Segments Left
+    expect_ptr = 43
+    expect_ref = IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6),plen=72+8+8) / IPv6ExtHdrRouting(segleft=4,type=253) / IPv6ExtHdrRouting(nh=16,segleft=0,type=253) / Raw(randbytes(72))
+    test.send_and_check(expect_ref,icmp6_val, "Routing w/ segments left + Routing w/o segments left")
+    expect_ptr = 51
+    expect_ref = IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6),plen=72+8+8) / IPv6ExtHdrRouting(segleft=0,type=253) / IPv6ExtHdrRouting(nh=16,segleft=4,type=253) / Raw(randbytes(72))
+    test.send_and_check(expect_ref,icmp6_val, "Routing w/o segments left + Routing w/ segments left")
+
     # Since IPv6 is 20 bytes larger than IPv4, it's not possible to fragment packets in the translator
     # Our MTU is the same on v4 and v6, Linux must deal with cases where it is not. 
 
@@ -1520,10 +1529,11 @@ def sec_5_1():
     test.send_and_none(expect_ref,"Fragment + Fragment")
 
     # Routing Header w/ Segments Left should kick back even after the fragment
+    # Pointer counts the fragment header: 40 (IPv6) + 8 (Fragment) + 3 (Segments Left)
     expect_class = ICMPv6ParamProblem()
     expect_type = 4
     expect_code = 0
-    expect_ptr = 43
+    expect_ptr = 51
     expect_sa = test.tayga_ipv6
     expect_da = test.public_ipv6
     expect_ref = IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6),plen=72+8+8) / IPv6ExtHdrFragment(offset=0,id=69,m=1) / IPv6ExtHdrRouting(nh=16,segleft=4,type=253) / Raw(randbytes(72))
@@ -2188,4 +2198,4 @@ time.sleep(1)
 
 test.cleanup()
 #Print test report (expected pass/fail count)
-test.report(279,1)
+test.report(281,1)

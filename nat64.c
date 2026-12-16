@@ -1153,11 +1153,13 @@ static int parse_ip6(struct pkt *p,int em)
 			/* If it's a routing header, extract segments left
 			* We will drop the packet, but need to finish parsing it first
 			*/
-			if(p->data_proto == IPPROTO_ROUTING)
+			if(p->data_proto == IPPROTO_ROUTING && !seg_left) {
+				/* Keep the first Routing Header with Segments Left: a later one
+				 * with Segments Left == 0 must not clear it (RFC7915 5.1).
+				 * header_len counts every header so far */
 				seg_left = ((struct ip6_rthdr *)p->data)->ip6r_segleft;
-			
-			/* Count headers until we reach a Routing Header with Segments Left to get the pointer */
-			if(!seg_left) seg_ptr += hdr_len;
+				seg_ptr = sizeof(struct ip6_hdr) + p->header_len;
+			}
 
 			/* Extract next header from extension header */
 			p->data_proto = p->data[0];
