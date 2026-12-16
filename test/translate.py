@@ -1137,6 +1137,15 @@ def sec_4_4():
     send_pkt = IP(dst=str(test.public_ipv6_xlate),src=str(test.public_ipv4),ttl=2) / ICMP(type=3,code=0,id=24,seq=71)
     test.send_and_none(send_pkt, "Hop Limit Exceeded in tayga (ICMP Error)")
 
+    # Hop Limit Exceeded on fragments: only the first fragment may elicit
+    # an ICMP error (RFC 1812 4.3.2.7)
+    send_pkt = IP(dst=str(test.public_ipv6_xlate),src=str(test.public_ipv4),ttl=2,proto=17,flags="MF",id=71) / Raw(randbytes(64))
+    test.send_and_check(send_pkt,icmp4_val, "Hop Limit Exceeded in tayga (first fragment)")
+    send_pkt = IP(dst=str(test.public_ipv6_xlate),src=str(test.public_ipv4),ttl=2,proto=17,flags="MF",frag=8,id=71) / Raw(randbytes(64))
+    test.send_and_none(send_pkt, "Hop Limit Exceeded in tayga (middle fragment)")
+    send_pkt = IP(dst=str(test.public_ipv6_xlate),src=str(test.public_ipv4),ttl=2,proto=17,frag=16,id=71) / Raw(randbytes(64))
+    test.send_and_none(send_pkt, "Hop Limit Exceeded in tayga (last fragment)")
+
     
     # IPv4 Requires Fragmentation - DF Bit Set
     # TODO validate MTU
@@ -1209,6 +1218,36 @@ def sec_4_4():
     inner = IP(dst=in4_dst,src=in4_src,proto=16,ttl=64,options=IPOption_SSRR(routers=["1.2.3.4","4.5.6.7"])) / Raw(data)
     send_pkt = IP(dst=str(test.public_ipv6_xlate),src=str(test.public_ipv4)) / ICMP(type=3,code=1) / inner
     test.send_and_check(send_pkt,ip6_nest_val, "Embedded Strict Source Route (option dropped)")
+
+    # Embedded first fragment, quoted to a length which is not a multiple of 8.
+    # Fragment alignment only applies to packets tayga forwards, not to a quote
+    data = randbytes(128)
+    expect_ref = IP(dst=in4_dst,src=in4_src,proto=16,len=128+20,ttl=64,flags="MF",id=72) / Raw(data)
+    send_pkt = IP(dst=str(test.public_ipv6_xlate),src=str(test.public_ipv4)) / ICMP(type=3,code=1) / Raw(bytes(expect_ref)[:20+116])
+    test.send_and_check(send_pkt,ip6_nest_val, "Embedded first fragment, quote not a multiple of 8")
+
+    # Embedded TCP header truncated by the quote: translated as-is, without
+    # adjusting the TCP checksum (which is not present in the quote)
+    tcp = bytes(TCP(sport=666,dport=667,flags="S",seq=420))[:12]
+    inner = IP(dst=in4_dst,src=in4_src,proto=6,len=20+20,ttl=64) / Raw(tcp)
+    send_pkt = IP(dst=str(test.public_ipv6_xlate),src=str(test.public_ipv4)) / ICMP(type=3,code=1) / inner
+    def short_tcp6_val(pkt):
+        res = test_result()
+        res.check("Contains IPv6 Inner",pkt.haslayer(IPerror6))
+        if res.has_fail:
+            return res
+        res.compare("Src Outer",pkt[IPv6].src,str(expect_sa))
+        res.compare("Dest Outer",pkt[IPv6].dst,str(expect_da))
+        res.compare("Type Outer",pkt.getlayer(2).type,expect_type)
+        res.compare("Code Outer",pkt.getlayer(2).code,expect_code)
+        res.compare("Src Inner",pkt[IPerror6].src,str(expect_sa2))
+        res.compare("Dest Inner",pkt[IPerror6].dst,str(expect_da2))
+        res.compare("NH Inner",pkt[IPerror6].nh,6)
+        res.compare("Length Inner",pkt[IPerror6].plen,20)
+        res.compare("Quoted TCP",bytes(pkt[IPerror6].payload),tcp)
+        return res
+    test.send_and_check(send_pkt,short_tcp6_val, "Embedded truncated TCP header")
+    expect_ref = None
 
     (expect_sa, expect_da, expect_class, expect_type, expect_code) = saved
 
@@ -2011,6 +2050,37 @@ def sec_5_4():
     expect_ref = IPv6(dst=in6_dst,src=in6_src,nh=16,plen=128,hlim=0) / Raw(data)
     send_pkt = IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6)) / ICMPv6DestUnreach(code=3) / expect_ref
     test.send_and_check(send_pkt,ip_nest_val, "Embedded Hop Limit Exceeded (hlim 0)")
+
+    # Embedded first fragment, quoted to a length which is not a multiple of 8.
+    # Fragment alignment only applies to packets tayga forwards, not to a quote
+    data = randbytes(128)
+    expect_ref = IPv6(dst=in6_dst,src=in6_src,nh=16,plen=128) / Raw(data)
+    inner = IPv6(dst=in6_dst,src=in6_src,plen=8+128) / IPv6ExtHdrFragment(nh=16,offset=0,m=1,id=73) / Raw(data)
+    send_pkt = IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6)) / ICMPv6DestUnreach(code=3) / Raw(bytes(inner)[:40+8+116])
+    test.send_and_check(send_pkt,ip_nest_val, "Embedded first fragment, quote not a multiple of 8")
+
+    # Embedded TCP header truncated by the quote: translated as-is, without
+    # adjusting the TCP checksum (which is not present in the quote)
+    tcp = bytes(TCP(sport=666,dport=667,flags="S",seq=420))[:12]
+    inner = IPv6(dst=in6_dst,src=in6_src,nh=6,plen=20) / Raw(tcp)
+    send_pkt = IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6)) / ICMPv6DestUnreach(code=3) / inner
+    def short_tcp4_val(pkt):
+        res = test_result()
+        res.check("Contains IPv4 Inner",pkt.haslayer(IPerror))
+        if res.has_fail:
+            return res
+        res.compare("Src Outer",pkt[IP].src,str(expect_sa))
+        res.compare("Dest Outer",pkt[IP].dst,str(expect_da))
+        res.compare("Type Outer",pkt[ICMP].type,expect_type)
+        res.compare("Code Outer",pkt[ICMP].code,expect_code)
+        res.compare("Src Inner",pkt[IPerror].src,str(expect_sa2))
+        res.compare("Dest Inner",pkt[IPerror].dst,str(expect_da2))
+        res.compare("Proto Inner",pkt[IPerror].proto,6)
+        res.compare("Length Inner",pkt[IPerror].len,20+20)
+        res.compare("Quoted TCP",bytes(pkt[IPerror].payload),tcp)
+        return res
+    test.send_and_check(send_pkt,short_tcp4_val, "Embedded truncated TCP header")
+    expect_ref = None
 
     # Inner packets which tayga cannot translate are dropped, with no error generated
 

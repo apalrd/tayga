@@ -258,6 +258,10 @@ static void host_send_icmp4_error(uint8_t type, uint8_t code, uint32_t word,
 	if (orig->data_proto == IPPROTO_ICMP && orig->icmp->icmp6_type != ICMP_ECHO)
 		return;
 
+	/* Don't send ICMP errors in response to non-first fragments (RFC 1812 4.3.2.7) */
+	if (orig->ip4->ip_off & htons(IP_OFFMASK))
+		return;
+
 	orig_len = orig->header_len + orig->data_len;
 	if (orig_len > IP_MSS - sizeof(struct ip) - sizeof(struct icmp6_hdr))
 		orig_len = IP_MSS - sizeof(struct ip) - sizeof(struct icmp6_hdr);
@@ -590,7 +594,9 @@ static int parse_ip4(struct pkt *p,int em)
 			  p->data_proto == IPPROTO_DSTOPTS) {  /* IPv6 Destination Options Header */
 		log_pkt4(LOG_OPT_DROP,p,"IPv4 Packet with IPv6-Only Proto");
 		return ERROR_DROP;
-	} else {
+	} else if (!em) {
+		/* Fragment checks only apply to packets we forward: an em packet
+		 * is a quote, which may be truncated at any length */
 		if ((p->ip4->ip_off & htons(IP_MF)) &&
 				(p->data_len & 0x7)) {
 			log_pkt4(LOG_OPT_DROP,p,"Fragment Misalignment");
@@ -1033,7 +1039,10 @@ static int xlate_payload_6to4(struct pkt *p, struct ip *ip4, int em)
 	/* TCP */
 	case IPPROTO_TCP:
 		if (p->data_len < 20) {
-			if(!em) log_pkt6(LOG_OPT_DROP,p,"Insufficient TCP Header Length");
+			/* For em packets, do not drop, ignore checksum adjustment */
+			if(em) return ERROR_NONE;
+			/* For non-em packets enforce length */
+			log_pkt6(LOG_OPT_DROP,p,"Insufficient TCP Header Length");
 			return ERROR_DROP;
 		}
 		tck = (uint16_t *)(p->data + 16);
@@ -1159,15 +1168,17 @@ static int parse_ip6(struct pkt *p,int em)
 			p->data_len -= sizeof(struct ip6_frag);
 			p->header_len += sizeof(struct ip6_frag);
 
-			if ((p->ip6_frag->ip6f_offlg & IP6F_MORE_FRAG) &&
+			/* Fragment checks only apply to packets we forward: an em packet
+			 * is a quote, which may be truncated at any length */
+			if (!em && (p->ip6_frag->ip6f_offlg & IP6F_MORE_FRAG) &&
 					(p->data_len & 0x7)) {
-				if(!em) log_pkt6(LOG_OPT_DROP,p,"Fragment Misaligned");
+				log_pkt6(LOG_OPT_DROP,p,"Fragment Misaligned");
 				return ERROR_DROP;
 			}
 
-			if ((uint32_t)ntohs((p->ip6_frag->ip6f_offlg & IP6F_OFF_MASK)) +
+			if (!em && (uint32_t)ntohs((p->ip6_frag->ip6f_offlg & IP6F_OFF_MASK)) +
 					p->data_len > IP_MAXPACKET) {
-				if(!em) log_pkt6(LOG_OPT_DROP,p,"Fragment Reassembly exceeds max size");
+				log_pkt6(LOG_OPT_DROP,p,"Fragment Reassembly exceeds max size");
 				return ERROR_DROP;
 			}
 		} else {
