@@ -2089,6 +2089,22 @@ def sec_5_5():
     expect_csum = 21644 #manually calculated
     test.send_and_check(expect_ref,ip_val, "UDP Header w/ checksum")
 
+    # For this payload the adjusted IPv4 UDP checksum is zero, which must be
+    # sent as all ones, since zero would mean no checksum in IPv4
+    ip4 = IP(src=str(expect_sa),dst=str(expect_da))
+    udp = UDP(sport=666,dport=667)
+    balance = IP(bytes(ip4 / udp / Raw(bytes(2))))[UDP].chksum
+    data = Raw(balance.to_bytes(2, "big"))
+    expected = bytes(ip4 / UDP(sport=666,dport=667,chksum=0xFFFF) / data)[20:]
+    def validate_zero(pkt):
+        res = test_result()
+        res.check("Contains IPv4", pkt.haslayer(IP))
+        if not res.has_fail:
+            res.compare("IPv4 payload", bytes(pkt[IP].payload), expected)
+        return res
+    test.send_and_check(IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6)) / udp / data,
+                        validate_zero, "UDP adjusted zero checksum")
+
     # UDP Header w/o checksum w/ drop behavior
     expect_ref = IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6),plen=8+16) \
         / UDP(sport=666,dport=667,chksum=0) \
@@ -2115,6 +2131,26 @@ def sec_5_5():
         / Raw(expect_data)
     expect_csum = 21644 #manually calculated
     test.send_and_check(expect_ref,ip_val, "UDP Header w/o checksum, calculate")
+
+    # The checksum covers the whole datagram, so it cannot be calculated
+    # from a first fragment, or when the UDP length exceeds the data present
+    ip6 = IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6))
+    test.send_and_none(ip6 / IPv6ExtHdrFragment(id=70,m=1) / UDP(sport=666,dport=667,len=8+32,chksum=0) / Raw(randbytes(16)),
+                       "UDP first fragment without checksum, calculate")
+    test.send_and_none(ip6 / UDP(sport=666,dport=667,len=8+17,chksum=0) / Raw(expect_data),
+                       "UDP length exceeds available data, calculate")
+
+    # The checksum covers only the UDP length: A is the last octet of the
+    # datagram, B is trailing IP data which must be carried but not summed
+    expected = bytes(IP(src=str(expect_sa),dst=str(expect_da)) / UDP(sport=666,dport=667,len=9) / Raw(b"A"))[20:] + b"B"
+    def validate_padded(pkt):
+        res = test_result()
+        res.check("Contains IPv4", pkt.haslayer(IP))
+        if not res.has_fail:
+            res.compare("IPv4 payload", bytes(pkt[IP].payload), expected)
+        return res
+    test.send_and_check(ip6 / UDP(sport=666,dport=667,len=9,chksum=0) / Raw(b"AB"), validate_padded,
+                        "UDP odd length with trailing data, calculate")
 
     # ICMP Header
     expect_type = 8

@@ -954,6 +954,36 @@ static void xlate_header_6to4(struct pkt *p, struct ip *ip4,
 	ip4->ip_sum = 0;
 }
 
+/* The caller has checked that the UDP header is present, and that this is
+ * not a non-first fragment. ip4 must already have its addresses set. */
+static int calc_udp_checksum_6to4(struct pkt *p, struct ip *ip4, int em)
+{
+	struct udphdr *udp = (struct udphdr *)p->data;
+	uint16_t len = ntohs(udp->uh_ulen);
+	uint16_t cksum;
+
+	/* Without reassembly we cannot checksum a first fragment (RFC 7915 4.5). */
+	if ((p->ip6_frag && (p->ip6_frag->ip6f_offlg & IP6F_MORE_FRAG)) ||
+			len < sizeof(*udp) || len > p->data_len) {
+		/* An ICMP error may legitimately quote only the UDP header. */
+		if (em)
+			return ERROR_NONE;
+		if (gcfg.log_opts & LOG_OPT_DROP) {
+			char msg[80];
+			snprintf(msg, sizeof(msg), "Incomplete UDP datagram (ports %u -> %u)",
+					ntohs(udp->uh_sport), ntohs(udp->uh_dport));
+			log_pkt6(LOG_OPT_DROP, p, msg);
+		}
+		return ERROR_DROP;
+	}
+
+	/* Use the UDP length for both the data and the IPv4 pseudo-header. */
+	cksum = ones_add(ip_checksum(udp, len), ip4_checksum(ip4, len, IPPROTO_UDP));
+	/* A computed checksum of zero is transmitted as all ones (RFC 768) */
+	udp->uh_sum = cksum ? cksum : UINT16_MAX;
+	return ERROR_NONE;
+}
+
 static int xlate_payload_6to4(struct pkt *p, struct ip *ip4, int em)
 {
 	uint16_t *tck;
@@ -996,10 +1026,7 @@ static int xlate_payload_6to4(struct pkt *p, struct ip *ip4, int em)
 				/* Ignore the lack of checksum and forward anyway */
 				return ERROR_NONE;
 			case UDP_CKSUM_CALC:
-				/* Calculate a real UDP checksum, now */
-				*tck = ones_add(ip_checksum(p->data,p->data_len), /* Body */
-								ip4_checksum(ip4,p->data_len,p->data_proto));		/* IP4 psuedo-header */
-				return ERROR_NONE;
+				return calc_udp_checksum_6to4(p, ip4, em);
 			}
 		}
 		break;
@@ -1017,6 +1044,10 @@ static int xlate_payload_6to4(struct pkt *p, struct ip *ip4, int em)
 	}
 	/* Adjust checksum */
 	*tck = ones_add(*tck, convert_cksum(p->ip6, ip4));
+	/* A computed UDP checksum of zero is transmitted as all ones (RFC 768),
+	 * as zero would tell the IPv4 receiver there is no checksum at all */
+	if (p->data_proto == IPPROTO_UDP && !*tck)
+		*tck = UINT16_MAX;
 	return ERROR_NONE;
 }
 
