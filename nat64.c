@@ -516,7 +516,7 @@ static void xlate_4to6_data(struct pkt *p)
 	}
 }
 
-static int parse_ip4(struct pkt *p)
+static int parse_ip4(struct pkt *p,int em)
 {
 	p->ip4 = (struct ip *)(p->data);
 
@@ -536,6 +536,22 @@ static int parse_ip4(struct pkt *p)
 			(validate_ip4_addr(&p->ip4->ip_dst) == ERROR_DROP)) {
 		log_pkt4(LOG_OPT_DROP,p,"IP Header Invalid");
 		return ERROR_DROP;
+	}
+
+	/* Read option headers if there are additional bytes in the IP header */
+	const uint8_t *o = (const uint8_t *)p->ip4 + sizeof(struct ip);
+	size_t left = p->header_len - sizeof(struct ip);
+	while (left > 0) {
+		uint8_t type = o[0];
+		if (type == IPOPT_EOL) break;
+		if (type == IPOPT_NOP) { o++; left--; continue; }
+		if (left < 2 || o[1] < 2 || o[1] > left) break;      /* malformed: stop scanning */
+		/* Source Specific Routes shall be discarded per RFC7915 4.1, but only for non-em packets */
+		if ((type == IPOPT_LSRR || type == IPOPT_SSRR) && o[1] >= 3 && o[2] <= o[1] && !em) {
+			host_send_icmp4_error(ICMP_DEST_UNREACH, ICMP_SR_FAILED, 0, p);
+			return ERROR_DROP;
+		}
+		left -= o[1]; o += o[1];
 	}
 
 	if (p->data_len > ntohs(p->ip4->ip_len))
@@ -620,7 +636,7 @@ static void xlate_4to6_icmp_error(struct pkt *p)
 		}
 	}
 
-	if (parse_ip4(&p_em) < 0) {
+	if (parse_ip4(&p_em,1) < 0) {
 		log_pkt4(LOG_OPT_DROP,p,"Failed to parse em packet");
 		return;
 	}
@@ -778,7 +794,7 @@ static void xlate_4to6_icmp_error(struct pkt *p)
 
 void handle_ip4(struct pkt *p)
 {
-	if (parse_ip4(p) < 0) return; //error already logged
+	if (parse_ip4(p,0) < 0) return; //error already logged
 	if (p->ip4->ip_ttl == 0 ||
 			ip_checksum(p->ip4, p->header_len) ||
 			p->header_len + p->data_len != ntohs(p->ip4->ip_len)) {

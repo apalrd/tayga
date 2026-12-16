@@ -32,6 +32,7 @@ from scapy.layers.inet6 import (
 from scapy.layers.inet import (
     IPOption_Stream_Id,
     IPOption_SSRR,
+    IPOption_LSRR,
     IPerror,
     ICMPerror,
     UDPerror
@@ -560,10 +561,7 @@ def sec_4_1():
     test.send_and_check(expect_ref,ip6_val, "Option Stream ID")
     expect_len = -1
 
-    # IPv4 Source Route Option special handling
-    expect_data = randbytes(128)
-    expect_ref = IP(dst=str(test.public_ipv6_xlate),src=str(test.public_ipv4),proto=16,len=128+20+4,options=IPOption_SSRR(routers=["1.2.3.4","4.5.6.7"])) /Raw(expect_data)
-    test.send_and_none(expect_ref, "Option Strict Source Route")
+    # IPv4 unexpired Source Route Headers are tested in ICMP Generation cases (4.4)
 
     # IPv4 Requires Fragmentation - DF Bit Set is tested in ICMP Generation cases (4.4)
 
@@ -1147,6 +1145,24 @@ def sec_4_4():
     expect_code = 4
     send_pkt = IP(dst=str(test.public_ipv6_xlate),src=str(test.public_ipv4),flags="DF",len=1480+20,proto=16) / Raw(expect_data)
     test.send_and_check(send_pkt,icmp4_val, "Frag Required and DF Bit Set")
+
+    # An unexpired source route must be discarded with ICMPv4
+    # Destination Unreachable, Source Route Failed (type 3, code 5)
+    expect_type = 3
+    expect_code = 5
+    # LSRR: the kernel forwards this to Tayga unmodified,
+    # with the whole route (pointer=4) still remaining
+    expect_data = randbytes(128)
+    send_pkt = IP(dst=str(test.public_ipv6_xlate),src=str(test.public_ipv4),proto=16,options=IPOption_LSRR(routers=[str(test.icmp_router_ipv4)])) / Raw(expect_data)
+    test.send_and_check(send_pkt,icmp4_val, "Option Loose Source Route")
+
+    # SSRR: the kernel rejects a strict route if the destination is not itself,
+    # so address it to the kernel (tun0) with Tayga's destination as next hop.
+    # The kernel consumes that hop, leaving one hop unexpired at Tayga
+    expect_data = randbytes(128)
+    send_pkt = IP(dst=str(test.test_sys_ipv4),src=str(test.public_ipv4),proto=16,options=IPOption_SSRR(routers=[str(test.public_ipv6_xlate),str(test.icmp_router_ipv4)])) / Raw(expect_data)
+    test.send_and_check(send_pkt,icmp4_val, "Option Strict Source Route")
+
 
 
     # Packets embedded in an ICMPv4 error. The outer message is a valid error which
@@ -2172,4 +2188,4 @@ time.sleep(1)
 
 test.cleanup()
 #Print test report (expected pass/fail count)
-test.report(278,1)
+test.report(279,1)
