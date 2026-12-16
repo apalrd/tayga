@@ -100,6 +100,15 @@ struct tun_pi {
 #define ICMP_PARAMPROB_ERRATPTR 0
 #endif
 
+/* These ones are lacking in musl */
+#ifndef IPV6_VERSION
+#define IPV6_VERSION 0x60
+#endif
+
+#ifndef IPV6_VERSION_MASK
+#define IPV6_VERSION_MASK 0xf0
+#endif
+
 /* Configuration knobs */
 
 /* Number of seconds of silence before a map ages out of the cache */
