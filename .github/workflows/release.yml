@@ -1,62 +1,269 @@
 name: Run Release
 
-# Controls when the action will run. Workflow runs when manually triggered using the UI
-# or API.
+# Manually triggered from the Actions UI or API. Run it from the branch you
+# want to release (normally main).
 on:
   workflow_dispatch:
     inputs:
       ver:
-        description: 'Version tag'
+        description: 'Version tag (e.g. v0.9.6)'
         required: true
         type: string
 
-# permissions are set per job
+# Permissions are set per job
 permissions: { }
 
-# A workflow run is made up of one or more jobs that can run sequentially or in parallel
+env:
+  VER: ${{ inputs.ver }}
+  ALPINE_IMAGE: alpine:3.24
+
 jobs:
-  # Create version.h and tag release
-  tag-rel:
+  # ---------------------------------------------------------------------------
+  # 1. Unit tests, natively on both architectures. Nothing is tagged or
+  #    published unless these pass.
+  # ---------------------------------------------------------------------------
+  unit-test:
+    name: unit tests (${{ matrix.arch }})
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-26.04 }
+          - { arch: arm64, runner: ubuntu-26.04-arm }
+    runs-on: ${{ matrix.runner }}
     permissions:
-      contents: write
-    runs-on: ubuntu-latest
+      contents: read
     steps:
       - uses: actions/checkout@v4
-        with:
-          # Fetch all
-          fetch-depth: 0
-      - name: Tag release
+      - name: Run unit tests
+        run: make test
+
+  # ---------------------------------------------------------------------------
+  # 2. Man pages + release metadata + tag
+  #
+  #    Commits pushed to the branch, in order:
+  #      A. regenerated man pages (skipped if unchanged)
+  #      B. adds the `release` file          <- the tag points HERE
+  #      C. reverts B
+  #
+  #    GitHub's auto-generated source .tar.gz/.zip for the tag is built from B,
+  #    so it contains the `release` file (the Makefile reads it to produce
+  #    version.h without git). Because B stays in the branch history, `git
+  #    describe` on later commits still finds the tag (e.g. v0.9.7-3-gabc1234),
+  #    and because C reverts it, the branch tip never carries the release file.
+  #    Branch and tag are pushed atomically: if the branch moved while the
+  #    workflow ran, nothing is pushed and no tag is created.
+  # ---------------------------------------------------------------------------
+  tag-rel:
+    needs: unit-test
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+    steps:
+      - name: Validate inputs
         run: |
-          echo "#define TAYGA_VERSION \"${{ inputs.ver }}\"" > version.h
-          echo "#define TAYGA_BRANCH \"main\"" >> version.h
-          echo "#define TAYGA_COMMIT \"RELEASE\"" >> version.h
-          echo "RELEASE=${{ inputs.ver }}" > release
-          git add -f version.h release
+          if [ "${GITHUB_REF_TYPE}" != "branch" ]; then
+            echo "::error::Run this workflow from a branch, not a tag"; exit 1
+          fi
+          if ! printf '%s' "$VER" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]*$'; then
+            echo "::error::Invalid version tag '$VER'"; exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Refuse to overwrite an existing tag
+        run: |
+          if git ls-remote --exit-code --tags origin "refs/tags/${VER}" >/dev/null; then
+            echo "::error::Tag ${VER} already exists"; exit 1
+          fi
+      - name: Install pandoc
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pandoc
+      - name: Configure git
+        run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -m "autogenerate release version file"
-          git tag ${{ inputs.ver }}
-          git push origin ${{ inputs.ver }}
-  #Build binaries
+      - name: Generate man pages and commit them (commit A)
+        run: |
+          make man RELEASE="${VER}"
+          git add -f tayga.8 tayga.conf.5
+          if git diff --cached --quiet; then
+            echo "Man pages unchanged, nothing to commit"
+          else
+            git commit -m "Update man pages for ${VER}"
+          fi
+      - name: Create tagged release commit and revert it (commits B and C)
+        run: |
+          {
+            echo "RELEASE=${VER}"
+            echo "COMMIT=$(git rev-parse HEAD)"
+          } > release
+          git add -f release
+          git commit -m "Release ${VER}: add release metadata"
+          git tag "${VER}"
+          git revert --no-edit HEAD
+      - name: Push branch and tag atomically
+        run: git push --atomic origin "HEAD:refs/heads/${GITHUB_REF_NAME}" "refs/tags/${VER}"
+
+  # ---------------------------------------------------------------------------
+  # 3. Static binaries (Alpine/musl) + integration tests, per architecture.
+  #    Runs on native runners, so no emulation is involved.
+  #    Alpine runs in docker rather than a setup action so arm64 is native too.
+  # ---------------------------------------------------------------------------
   build-rel:
+    name: build + integration (${{ matrix.arch }})
     needs: tag-rel
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-26.04 }
+          - { arch: arm64, runner: ubuntu-26.04-arm }
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+    env:
+      BIN_NAME: tayga-${{ inputs.ver }}-linux-${{ matrix.arch }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ver }}
-      - uses: jirutka/setup-alpine@v1
-        with:
-          branch: v3.19
-          packages: gcc make libc-dev linux-headers
-      - name: run build x86-64
-        run: make static
-        shell: alpine.sh {0}
-      - name: run unit tests
-        run: make test
-        shell: alpine.sh {0}
+
+      - name: Build static binary and run unit tests on musl (Alpine)
+        run: |
+          docker run --rm -v "$PWD":/src -w /src "$ALPINE_IMAGE" sh -euc '
+            apk add --no-cache gcc make libc-dev linux-headers
+            make static
+            make test
+          '
+          # Files were created as root inside the container
+          sudo chown -R "$(id -u):$(id -g)" .
+
+      - name: Verify binary is static and carries the release version
+        run: |
+          file tayga
+          file tayga | grep -Eq 'statically linked|static-pie linked'
+          grep -q "${VER}" version.h
+
+      - name: Stage binary
+        run: |
+          mkdir -p dist
+          cp tayga "dist/${BIN_NAME}"
+          chmod +x "dist/${BIN_NAME}"
+
       - uses: actions/upload-artifact@v4
         with:
-          name: build-amd64
-          path: tayga
+          name: bin-${{ matrix.arch }}
+          path: dist/${{ env.BIN_NAME }}
           if-no-files-found: error
+
+      # The static binary is up to date, so `make integration` will not rebuild it.
+      - name: Run integration tests
+        run: sudo make integration
+
+      # Always package results, even (especially) when the tests failed
+      - name: Package integration test results
+        if: always()
+        run: |
+          sudo chown -R "$(id -u):$(id -g)" test
+          mkdir -p dist
+          find test -maxdepth 1 \( -name '*.rpt' -o -name '*.log' \) -print0 \
+            | tar --null -T - -czf "dist/${BIN_NAME}-integration.tar.gz"
+          tar -tzf "dist/${BIN_NAME}-integration.tar.gz"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: integration-${{ matrix.arch }}
+          path: dist/${{ env.BIN_NAME }}-integration.tar.gz
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------------------
+  # 4. Container images for every platform the Alpine base image supports,
+  #    built with the Makefile's Podman targets (CONT_ALL=1 => --all-platforms),
+  #    pushed to GHCR, and also saved as tarballs for the GitHub release.
+  #    Non-native platforms run under QEMU user-mode emulation.
+  #
+  #    Runs after build-rel so that nothing is pushed to the registry unless
+  #    the unit and integration tests passed on both architectures.
+  #    Tags pushed: the version tag, plus `latest` for stable versions only
+  #    (a version like v1.0-rc1 does NOT move `latest`).
+  # ---------------------------------------------------------------------------
+  container-rel:
+    needs: [tag-rel, build-rel]
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ver }}
+      # Registers binfmt handlers with the fix-binary flag, which Podman needs
+      # to run foreign-arch RUN steps. (Plain apt qemu-user-static often
+      # doesn't work for rootless Podman.)
+      - uses: docker/setup-qemu-action@v3
+        with:
+          platforms: all
+      - name: Log in to GHCR
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          printf '%s' "$GHCR_TOKEN" \
+            | podman login ghcr.io --username "${{ github.actor }}" --password-stdin
+      - name: Work out registry and tags
+        run: |
+          # GHCR image names must be lowercase
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          tags="${VER}"
+          # Stable versions (v1.2.3 / 1.2.3) also update `latest`
+          if printf '%s' "$VER" | grep -Eq '^v?[0-9]+(\.[0-9]+)*$'; then
+            tags="${tags} latest"
+          fi
+          echo "CONT_REGISTRY=ghcr.io/${owner}" >> "$GITHUB_ENV"
+          echo "CONT_TAGS=${tags}" >> "$GITHUB_ENV"
+          echo "Pushing tags: ${tags} to ghcr.io/${owner}"
+      - name: Build and push container images (all platforms)
+        run: make container CONT_ALL=1 CONT_PUSH=1
+      - name: Compress image archives
+        run: |
+          mkdir -p dist
+          for img in tayga tayga-nat64 tayga-clat; do
+            gzip -9 -c "${img}.tar" > "dist/${img}-${VER}-container.tar.gz"
+          done
+          ls -l dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: containers
+          path: dist/*-container.tar.gz
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------------------
+  # 5. Publish the GitHub release. Only runs if every job above succeeded, so
+  #    a failing integration test or container build never produces a
+  #    published release.
+  # ---------------------------------------------------------------------------
+  publish:
+    needs: [build-rel, container-rel]
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          sha256sum * > "SHA256SUMS-${VER}.txt"
+          ls -l
+          gh release create "${VER}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --verify-tag \
+            --title "${VER}" \
+            --generate-notes \
+            ./*
