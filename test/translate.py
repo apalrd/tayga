@@ -13,7 +13,7 @@ from test_env import (
     route_dest,
 )
 from random import randbytes
-from scapy.all import IP, ICMP, UDP, IPv6, Raw, TCP
+from scapy.all import IP, ICMP, UDP, IPv6, Raw, TCP, Padding
 from scapy.layers.inet6 import (
     ICMPv6DestUnreach,
     ICMPv6PacketTooBig,
@@ -279,7 +279,11 @@ def ip_val(pkt):
     res.compare("TTL",pkt[IP].ttl,expect_ref[IPv6].hlim-3) #test setup has 3 trips
     res.compare("Src",pkt[IP].src,str(expect_sa))
     res.compare("Dest",pkt[IP].dst,str(expect_da))
-    res.compare("Payload",pkt[Raw].load,expect_ref[Raw].load)
+    # Data beyond the transport length (e.g. UDP length) is dissected as Padding
+    pload = pkt[Raw].load
+    if pkt.haslayer(Padding):
+        pload += pkt[Padding].load
+    res.compare("Payload",pload,expect_ref[Raw].load)
     # If checksum expected, check it
     if expect_csum < 0:
         pass
@@ -383,8 +387,9 @@ def ip6_nest_val(pkt):
             res.compare("Payload",pkt[IPerror6].load,expect_ref[Raw].load[0:pload_len])
         elif expect_ref.haslayer(Raw):
             #Payload may be truncated, as long as total length is at least 128 bytes
+            #(or the whole reference payload, if the reference is shorter than that)
             pload_len = len(pkt[IPerror6].load)
-            res.check("Payload Length >= 128",((pload_len + 40) >= 128))
+            res.check("Payload Length >= 128",((pload_len + 40) >= min(128, 40 + len(expect_ref[Raw].load))))
             res.compare("Payload",pkt[IPerror6].load,expect_ref[Raw].load[0:pload_len])
         elif expect_ref.haslayer(ICMP):
             #Check that we got an echo request back
@@ -451,8 +456,9 @@ def ip_nest_val(pkt):
             res.compare("Payload",pkt[IPerror].load,expect_ref[Raw].load[0:pload_len])
         elif expect_ref.haslayer(Raw):
             #Payload may be truncated, as long as total length is at least 128 bytes
+            #(or the whole reference payload, if the reference is shorter than that)
             pload_len = len(pkt[IPerror].load)
-            res.check("Payload Length >= 128",((pload_len + 20) >= 128))
+            res.check("Payload Length >= 128",((pload_len + 20) >= min(128, 20 + len(expect_ref[Raw].load))))
             res.compare("Payload",pkt[IPerror].load,expect_ref[Raw].load[0:pload_len])
         elif expect_ref.haslayer(ICMP):
             #Check that we got an echo request back
@@ -1137,6 +1143,15 @@ def sec_4_4():
     send_pkt = IP(dst=str(test.public_ipv6_xlate),src=str(test.public_ipv4),ttl=2) / ICMP(type=3,code=0,id=24,seq=71)
     test.send_and_none(send_pkt, "Hop Limit Exceeded in tayga (ICMP Error)")
 
+    # Hop Limit Exceeded on fragments: only the first fragment may elicit
+    # an ICMP error (RFC 1812 4.3.2.7)
+    send_pkt = IP(dst=str(test.public_ipv6_xlate),src=str(test.public_ipv4),ttl=2,proto=17,flags="MF",id=71) / Raw(randbytes(64))
+    test.send_and_check(send_pkt,icmp4_val, "Hop Limit Exceeded in tayga (first fragment)")
+    send_pkt = IP(dst=str(test.public_ipv6_xlate),src=str(test.public_ipv4),ttl=2,proto=17,flags="MF",frag=8,id=71) / Raw(randbytes(64))
+    test.send_and_none(send_pkt, "Hop Limit Exceeded in tayga (middle fragment)")
+    send_pkt = IP(dst=str(test.public_ipv6_xlate),src=str(test.public_ipv4),ttl=2,proto=17,frag=16,id=71) / Raw(randbytes(64))
+    test.send_and_none(send_pkt, "Hop Limit Exceeded in tayga (last fragment)")
+
     
     # IPv4 Requires Fragmentation - DF Bit Set
     # TODO validate MTU
@@ -1209,6 +1224,20 @@ def sec_4_4():
     inner = IP(dst=in4_dst,src=in4_src,proto=16,ttl=64,options=IPOption_SSRR(routers=["1.2.3.4","4.5.6.7"])) / Raw(data)
     send_pkt = IP(dst=str(test.public_ipv6_xlate),src=str(test.public_ipv4)) / ICMP(type=3,code=1) / inner
     test.send_and_check(send_pkt,ip6_nest_val, "Embedded Strict Source Route (option dropped)")
+
+    # Embedded first fragment, quoted to a length which is not a multiple of 8.
+    # Fragment alignment only applies to packets tayga forwards, not to a quote
+    data = randbytes(128)
+    expect_ref = IP(dst=in4_dst,src=in4_src,proto=16,len=128+20,ttl=64,flags="MF",id=72) / Raw(data)
+    send_pkt = IP(dst=str(test.public_ipv6_xlate),src=str(test.public_ipv4)) / ICMP(type=3,code=1) / Raw(bytes(expect_ref)[:20+116])
+    test.send_and_check(send_pkt,ip6_nest_val, "Embedded first fragment, quote not a multiple of 8")
+
+    # Embedded TCP header truncated by the quote: translated as-is, without
+    # adjusting the TCP checksum (which is not present in the quote)
+    tcp = bytes(TCP(sport=666,dport=667,flags="S",seq=420))[:12]
+    expect_ref = IP(dst=in4_dst,src=in4_src,proto=6,len=20+20,ttl=64) / Raw(tcp)
+    send_pkt = IP(dst=str(test.public_ipv6_xlate),src=str(test.public_ipv4)) / ICMP(type=3,code=1) / expect_ref
+    test.send_and_check(send_pkt,ip6_nest_val, "Embedded truncated TCP header")
 
     (expect_sa, expect_da, expect_class, expect_type, expect_code) = saved
 
@@ -1489,6 +1518,15 @@ def sec_5_1():
     expect_ref = IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6),plen=72+8+8) / IPv6ExtHdrHopByHop() / IPv6ExtHdrRouting(nh=16,segleft=4,type=253) / Raw(randbytes(72))
     test.send_and_check(expect_ref,icmp6_val, "Hop-By-Hop + Routing Segments Left Option")
 
+    # Multiple Routing headers: one with segments left must not be masked by
+    # a later one with no segments left. Pointer is to the first one's Segments Left
+    expect_ptr = 43
+    expect_ref = IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6),plen=72+8+8) / IPv6ExtHdrRouting(segleft=4,type=253) / IPv6ExtHdrRouting(nh=16,segleft=0,type=253) / Raw(randbytes(72))
+    test.send_and_check(expect_ref,icmp6_val, "Routing w/ segments left + Routing w/o segments left")
+    expect_ptr = 51
+    expect_ref = IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6),plen=72+8+8) / IPv6ExtHdrRouting(segleft=0,type=253) / IPv6ExtHdrRouting(nh=16,segleft=4,type=253) / Raw(randbytes(72))
+    test.send_and_check(expect_ref,icmp6_val, "Routing w/o segments left + Routing w/ segments left")
+
     # Since IPv6 is 20 bytes larger than IPv4, it's not possible to fragment packets in the translator
     # Our MTU is the same on v4 and v6, Linux must deal with cases where it is not. 
 
@@ -1520,10 +1558,11 @@ def sec_5_1():
     test.send_and_none(expect_ref,"Fragment + Fragment")
 
     # Routing Header w/ Segments Left should kick back even after the fragment
+    # Pointer counts the fragment header: 40 (IPv6) + 8 (Fragment) + 3 (Segments Left)
     expect_class = ICMPv6ParamProblem()
     expect_type = 4
     expect_code = 0
-    expect_ptr = 43
+    expect_ptr = 51
     expect_sa = test.tayga_ipv6
     expect_da = test.public_ipv6
     expect_ref = IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6),plen=72+8+8) / IPv6ExtHdrFragment(offset=0,id=69,m=1) / IPv6ExtHdrRouting(nh=16,segleft=4,type=253) / Raw(randbytes(72))
@@ -2002,6 +2041,21 @@ def sec_5_4():
     send_pkt = IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6)) / ICMPv6DestUnreach(code=3) / expect_ref
     test.send_and_check(send_pkt,ip_nest_val, "Embedded Hop Limit Exceeded (hlim 0)")
 
+    # Embedded first fragment, quoted to a length which is not a multiple of 8.
+    # Fragment alignment only applies to packets tayga forwards, not to a quote
+    data = randbytes(128)
+    expect_ref = IPv6(dst=in6_dst,src=in6_src,nh=16,plen=128) / Raw(data)
+    inner = IPv6(dst=in6_dst,src=in6_src,plen=8+128) / IPv6ExtHdrFragment(nh=16,offset=0,m=1,id=73) / Raw(data)
+    send_pkt = IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6)) / ICMPv6DestUnreach(code=3) / Raw(bytes(inner)[:40+8+116])
+    test.send_and_check(send_pkt,ip_nest_val, "Embedded first fragment, quote not a multiple of 8")
+
+    # Embedded TCP header truncated by the quote: translated as-is, without
+    # adjusting the TCP checksum (which is not present in the quote)
+    tcp = bytes(TCP(sport=666,dport=667,flags="S",seq=420))[:12]
+    expect_ref = IPv6(dst=in6_dst,src=in6_src,nh=6,plen=20) / Raw(tcp)
+    send_pkt = IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6)) / ICMPv6DestUnreach(code=3) / expect_ref
+    test.send_and_check(send_pkt,ip_nest_val, "Embedded truncated TCP header")
+
     # Inner packets which tayga cannot translate are dropped, with no error generated
 
     # Embedded Proto Unreach - addressed to tayga itself
@@ -2079,6 +2133,16 @@ def sec_5_5():
     expect_csum = 21644 #manually calculated
     test.send_and_check(expect_ref,ip_val, "UDP Header w/ checksum")
 
+    # For this payload the adjusted IPv4 UDP checksum is zero, which must be
+    # sent as all ones, since zero would mean no checksum in IPv4
+    ip4 = IP(src=str(expect_sa),dst=str(expect_da))
+    udp = UDP(sport=666,dport=667)
+    balance = IP(bytes(ip4 / udp / Raw(bytes(2))))[UDP].chksum
+    data = Raw(balance.to_bytes(2, "big"))
+    expect_ref = IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6),plen=8+2) / udp / data
+    expect_csum = 0xFFFF
+    test.send_and_check(expect_ref,ip_val, "UDP adjusted zero checksum")
+
     # UDP Header w/o checksum w/ drop behavior
     expect_ref = IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6),plen=8+16) \
         / UDP(sport=666,dport=667,chksum=0) \
@@ -2105,6 +2169,20 @@ def sec_5_5():
         / Raw(expect_data)
     expect_csum = 21644 #manually calculated
     test.send_and_check(expect_ref,ip_val, "UDP Header w/o checksum, calculate")
+
+    # The checksum covers the whole datagram, so it cannot be calculated
+    # from a first fragment, or when the UDP length exceeds the data present
+    ip6 = IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6))
+    test.send_and_none(ip6 / IPv6ExtHdrFragment(id=70,m=1) / UDP(sport=666,dport=667,len=8+32,chksum=0) / Raw(randbytes(16)),
+                       "UDP first fragment without checksum, calculate")
+    test.send_and_none(ip6 / UDP(sport=666,dport=667,len=8+17,chksum=0) / Raw(expect_data),
+                       "UDP length exceeds available data, calculate")
+
+    # The checksum covers only the UDP length: A is the last octet of the
+    # datagram, B is trailing IP data which must be carried but not summed
+    expect_csum = IP(bytes(IP(src=str(expect_sa),dst=str(expect_da)) / UDP(sport=666,dport=667,len=9) / Raw(b"A")))[UDP].chksum
+    expect_ref = IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6),plen=8+2) / UDP(sport=666,dport=667,len=9,chksum=0) / Raw(b"AB")
+    test.send_and_check(expect_ref,ip_val, "UDP odd length with trailing data, calculate")
 
     # ICMP Header
     expect_type = 8
@@ -2188,4 +2266,4 @@ time.sleep(1)
 
 test.cleanup()
 #Print test report (expected pass/fail count)
-test.report(279,1)
+test.report(292,1)

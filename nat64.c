@@ -131,7 +131,11 @@ static void log_pkt6(int err, struct pkt *p, const char *msg)
 static uint16_t ip_checksum(void *d, uint32_t c)
 {
 	uint32_t sum = 0xffff;
-	uint16_t *p = d;
+	/* d may point to any struct (e.g. struct ip), so it must be read via a
+	 * may_alias type, or the compiler may reorder prior stores to d after
+	 * the checksum is computed under strict aliasing rules */
+	typedef uint16_t __attribute__((__may_alias__)) u16_alias;
+	const u16_alias *p = d;
 
 	while (c > 1) {
 		sum += *p++;
@@ -256,6 +260,10 @@ static void host_send_icmp4_error(uint8_t type, uint8_t code, uint32_t word,
 	/* Don't send ICMP errors in response to ICMP messages other than
 	   echo request */
 	if (orig->data_proto == IPPROTO_ICMP && orig->icmp->icmp6_type != ICMP_ECHO)
+		return;
+
+	/* Don't send ICMP errors in response to non-first fragments (RFC 1812 4.3.2.7) */
+	if (orig->ip4->ip_off & htons(IP_OFFMASK))
 		return;
 
 	orig_len = orig->header_len + orig->data_len;
@@ -518,6 +526,8 @@ static void xlate_4to6_data(struct pkt *p)
 
 static int parse_ip4(struct pkt *p,int em)
 {
+	int srcrt = 0;
+
 	p->ip4 = (struct ip *)(p->data);
 
 	/* Not long enough for IPv4 header */
@@ -538,6 +548,15 @@ static int parse_ip4(struct pkt *p,int em)
 		return ERROR_DROP;
 	}
 
+	/* Checks which only apply to packets we forward, not em packets
+	 * (em packets may be truncated, and their TTL / checksum are not ours to judge) */
+	if (!em && (p->ip4->ip_ttl == 0 ||
+			ip_checksum(p->ip4, p->header_len) ||
+			p->data_len < ntohs(p->ip4->ip_len))) {
+		log_pkt4(LOG_OPT_DROP,p,"IP Header Invalid");
+		return ERROR_DROP;
+	}
+
 	/* Read option headers if there are additional bytes in the IP header */
 	const uint8_t *o = (const uint8_t *)p->ip4 + sizeof(struct ip);
 	size_t left = p->header_len - sizeof(struct ip);
@@ -546,10 +565,11 @@ static int parse_ip4(struct pkt *p,int em)
 		if (type == IPOPT_EOL) break;
 		if (type == IPOPT_NOP) { o++; left--; continue; }
 		if (left < 2 || o[1] < 2 || o[1] > left) break;      /* malformed: stop scanning */
-		/* Source Specific Routes shall be discarded per RFC7915 4.1, but only for non-em packets */
+		/* Source Specific Routes shall be discarded per RFC7915 4.1, but only for non-em packets.
+		 * The error is sent once parsing is complete, as p is not yet adjusted here. */
 		if ((type == IPOPT_LSRR || type == IPOPT_SSRR) && o[1] >= 3 && o[2] <= o[1] && !em) {
-			host_send_icmp4_error(ICMP_UNREACH, ICMP_UNREACH_SRCFAIL, 0, p);
-			return ERROR_DROP;
+			srcrt = 1;
+			break;
 		}
 		left -= o[1]; o += o[1];
 	}
@@ -578,7 +598,9 @@ static int parse_ip4(struct pkt *p,int em)
 			  p->data_proto == IPPROTO_DSTOPTS) {  /* IPv6 Destination Options Header */
 		log_pkt4(LOG_OPT_DROP,p,"IPv4 Packet with IPv6-Only Proto");
 		return ERROR_DROP;
-	} else {
+	} else if (!em) {
+		/* Fragment checks only apply to packets we forward: an em packet
+		 * is a quote, which may be truncated at any length */
 		if ((p->ip4->ip_off & htons(IP_MF)) &&
 				(p->data_len & 0x7)) {
 			log_pkt4(LOG_OPT_DROP,p,"Fragment Misalignment");
@@ -592,7 +614,20 @@ static int parse_ip4(struct pkt *p,int em)
 		}
 	}
 
-	return 0;
+	if (!em && p->icmp && ip_checksum(p->data, p->data_len)) {
+		log_pkt4(LOG_OPT_DROP,p,"ICMP Checksum is invalid");
+		return ERROR_DROP;
+	}
+
+	/* Unexpired source route: packet is fully parsed, so p now describes
+	 * exactly the received datagram and can be quoted in the error */
+	if (srcrt) {
+		log_pkt4(LOG_OPT_REJECT,p,"Unexpired Source Route");
+		host_send_icmp4_error(ICMP_UNREACH, ICMP_UNREACH_SRCFAIL, 0, p);
+		return ERROR_DROP;
+	}
+
+	return ERROR_NONE;
 }
 
 /* Estimates the most likely MTU of the link that the datagram in question was
@@ -795,17 +830,6 @@ static void xlate_4to6_icmp_error(struct pkt *p)
 void handle_ip4(struct pkt *p)
 {
 	if (parse_ip4(p,0) < 0) return; //error already logged
-	if (p->ip4->ip_ttl == 0 ||
-			ip_checksum(p->ip4, p->header_len) ||
-			p->header_len + p->data_len != ntohs(p->ip4->ip_len)) {
-		log_pkt4(LOG_OPT_DROP,p,"IP Header Invalid");
-		return;
-	}
-
-	if (p->icmp && ip_checksum(p->data, p->data_len)) {
-		log_pkt4(LOG_OPT_DROP,p,"ICMP Checksum is invalid");
-		return;
-	}
 
 	/* Packet for ourselves*/
 	if (p->ip4->ip_dst.s_addr == gcfg.local_addr4.s_addr) {
@@ -940,6 +964,36 @@ static void xlate_header_6to4(struct pkt *p, struct ip *ip4,
 	ip4->ip_sum = 0;
 }
 
+/* The caller has checked that the UDP header is present, and that this is
+ * not a non-first fragment. ip4 must already have its addresses set. */
+static int calc_udp_checksum_6to4(struct pkt *p, struct ip *ip4, int em)
+{
+	struct udphdr *udp = (struct udphdr *)p->data;
+	uint16_t len = ntohs(udp->uh_ulen);
+	uint16_t cksum;
+
+	/* Without reassembly we cannot checksum a first fragment (RFC 7915 4.5). */
+	if ((p->ip6_frag && (p->ip6_frag->ip6f_offlg & IP6F_MORE_FRAG)) ||
+			len < sizeof(*udp) || len > p->data_len) {
+		/* An ICMP error may legitimately quote only the UDP header. */
+		if (em)
+			return ERROR_NONE;
+		if (gcfg.log_opts & LOG_OPT_DROP) {
+			char msg[80];
+			snprintf(msg, sizeof(msg), "Incomplete UDP datagram (ports %u -> %u)",
+					ntohs(udp->uh_sport), ntohs(udp->uh_dport));
+			log_pkt6(LOG_OPT_DROP, p, msg);
+		}
+		return ERROR_DROP;
+	}
+
+	/* Use the UDP length for both the data and the IPv4 pseudo-header. */
+	cksum = ones_add(ip_checksum(udp, len), ip4_checksum(ip4, len, IPPROTO_UDP));
+	/* A computed checksum of zero is transmitted as all ones (RFC 768) */
+	udp->uh_sum = cksum ? cksum : UINT16_MAX;
+	return ERROR_NONE;
+}
+
 static int xlate_payload_6to4(struct pkt *p, struct ip *ip4, int em)
 {
 	uint16_t *tck;
@@ -982,17 +1036,17 @@ static int xlate_payload_6to4(struct pkt *p, struct ip *ip4, int em)
 				/* Ignore the lack of checksum and forward anyway */
 				return ERROR_NONE;
 			case UDP_CKSUM_CALC:
-				/* Calculate a real UDP checksum, now */
-				*tck = ones_add(ip_checksum(p->data,p->data_len), /* Body */
-								ip4_checksum(ip4,p->data_len,p->data_proto));		/* IP4 psuedo-header */
-				return ERROR_NONE;
+				return calc_udp_checksum_6to4(p, ip4, em);
 			}
 		}
 		break;
 	/* TCP */
 	case IPPROTO_TCP:
 		if (p->data_len < 20) {
-			if(!em) log_pkt6(LOG_OPT_DROP,p,"Insufficient TCP Header Length");
+			/* For em packets, do not drop, ignore checksum adjustment */
+			if(em) return ERROR_NONE;
+			/* For non-em packets enforce length */
+			log_pkt6(LOG_OPT_DROP,p,"Insufficient TCP Header Length");
 			return ERROR_DROP;
 		}
 		tck = (uint16_t *)(p->data + 16);
@@ -1003,6 +1057,10 @@ static int xlate_payload_6to4(struct pkt *p, struct ip *ip4, int em)
 	}
 	/* Adjust checksum */
 	*tck = ones_add(*tck, convert_cksum(p->ip6, ip4));
+	/* A computed UDP checksum of zero is transmitted as all ones (RFC 768),
+	 * as zero would tell the IPv4 receiver there is no checksum at all */
+	if (p->data_proto == IPPROTO_UDP && !*tck)
+		*tck = UINT16_MAX;
 	return ERROR_NONE;
 }
 
@@ -1114,15 +1172,17 @@ static int parse_ip6(struct pkt *p,int em)
 			p->data_len -= sizeof(struct ip6_frag);
 			p->header_len += sizeof(struct ip6_frag);
 
-			if ((p->ip6_frag->ip6f_offlg & IP6F_MORE_FRAG) &&
+			/* Fragment checks only apply to packets we forward: an em packet
+			 * is a quote, which may be truncated at any length */
+			if (!em && (p->ip6_frag->ip6f_offlg & IP6F_MORE_FRAG) &&
 					(p->data_len & 0x7)) {
-				if(!em) log_pkt6(LOG_OPT_DROP,p,"Fragment Misaligned");
+				log_pkt6(LOG_OPT_DROP,p,"Fragment Misaligned");
 				return ERROR_DROP;
 			}
 
-			if ((uint32_t)ntohs((p->ip6_frag->ip6f_offlg & IP6F_OFF_MASK)) +
+			if (!em && (uint32_t)ntohs((p->ip6_frag->ip6f_offlg & IP6F_OFF_MASK)) +
 					p->data_len > IP_MAXPACKET) {
-				if(!em) log_pkt6(LOG_OPT_DROP,p,"Fragment Reassembly exceeds max size");
+				log_pkt6(LOG_OPT_DROP,p,"Fragment Reassembly exceeds max size");
 				return ERROR_DROP;
 			}
 		} else {
@@ -1139,11 +1199,13 @@ static int parse_ip6(struct pkt *p,int em)
 			/* If it's a routing header, extract segments left
 			* We will drop the packet, but need to finish parsing it first
 			*/
-			if(p->data_proto == IPPROTO_ROUTING)
+			if(p->data_proto == IPPROTO_ROUTING && !seg_left) {
+				/* Keep the first Routing Header with Segments Left: a later one
+				 * with Segments Left == 0 must not clear it (RFC7915 5.1).
+				 * header_len counts every header so far */
 				seg_left = ((struct ip6_rthdr *)p->data)->ip6r_segleft;
-			
-			/* Count headers until we reach a Routing Header with Segments Left to get the pointer */
-			if(!seg_left) seg_ptr += hdr_len;
+				seg_ptr = sizeof(struct ip6_hdr) + p->header_len;
+			}
 
 			/* Extract next header from extension header */
 			p->data_proto = p->data[0];
