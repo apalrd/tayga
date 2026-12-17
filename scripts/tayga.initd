@@ -7,6 +7,7 @@ group=${group:=nogroup}
 
 command='/usr/sbin/tayga'
 command_args="-p ${pidfile} -u ${user} -g ${group}"
+extra_started_commands="reload"
 
 start_pre() {
 	checkpath --directory --owner ${user}:${group} ${datadir}  
@@ -25,4 +26,11 @@ stop_post() {
         # remove tun adapter
         ${command} --rmtun
     fi
+}
+
+reload() {
+    # SIGHUP reloads the map-file and writes the dynamic map database
+    ebegin "Reloading ${RC_SVCNAME}"
+    start-stop-daemon --signal HUP --pidfile "${pidfile}"
+    eend $?
 }

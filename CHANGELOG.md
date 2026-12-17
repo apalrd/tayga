@@ -6,32 +6,89 @@ The format of this file is based on [Keep a Changelog][keepachangelog].
 
 ## [Unreleased]
 
+## [0.9.7] - 2026-12-17
+
 ### Added
 
 - Added the options `tun-up`, `tun-ip`, `tun-route`.
-  When enabled, the Tayga service will configure the tun device itself.
+  When enabled, Tayga will bring up the tun device and configure its
+  addresses and routes itself.
   Linux only.
 - Support for tun multi-queue. This adds the option `workers <num>`;
   Tayga will spawn that many worker threads to process packets.
+  The default is one worker per CPU core, up to 64.
   Linux only.
 - Added support for reloadable map entries.
   The option `map-file <path>` configures the file path, which will be
   read on startup and upon receiving `SIGHUP`.
+- The systemd service and the OpenRC init script support `reload`,
+  which sends `SIGHUP` to Tayga.
+- The `tayga-nat64` container accepts the `TAYGA_ADDR6` environment variable
+  to set Tayga's IPv6 address.
 
 ### Changed
 
-- The Tayga systemd service will now use a per-instance configuration directory.
+- `SIGHUP` now reloads the `map-file` and writes the dynamic map database
+  to disk. Tayga keeps running; previously, `SIGHUP` made Tayga exit.
+- On Linux, Tayga always opens its tun device in multi-queue mode.
+  A persistent tun device that was created without multi-queue support,
+  such as one created by `--mktun` in an earlier version, must be removed
+  and created again.
+- The `dynamic-pool` option rejects prefixes shorter than /8.
+- The Tayga systemd service now uses a per-instance state directory
+  (`/var/lib/tayga-<instance>`) instead of sharing `/var/lib/tayga`.
+- Logging to the systemd journal no longer blocks.
+  If journald stalls, Tayga drops log messages instead of stalling packet
+  processing.
+- Man pages are now generated from the Markdown sources in `docs/man`
+  with pandoc (`make man`).
 - The main configuration struct is now statically allocated.
 
 ### Fixed
 
 - Fixed IPv4 UDP pseudo-checksum calculation.
-- Fixed IP checksum calculation on big-endian architectures.
-- IPv4-to-IPv6 translation now uses the UDP length when calculating a
-  checksum and encodes a calculated or adjusted zero checksum as all ones.
+- Fixed IP and ICMP echo checksum calculation on big-endian architectures.
+- UDP translation now uses the UDP length when calculating a checksum and
+  encodes a calculated or adjusted zero checksum as all ones, in both
+  directions.
   In `calc` mode, Tayga drops first fragments and incomplete datagrams
   that lack a UDP checksum. It preserves the UDP header when an ICMP
   error quotes only part of the datagram.
+- IPv6-to-IPv4 translation now clears the Don't Fragment bit only when the
+  translated IPv4 packet is 1260 bytes or less, as required by RFC 7915.
+- IPv4 packets with an unexpired Loose or Strict Source Route option are
+  now dropped with an ICMPv4 Source Route Failed error, as required by
+  RFC 7915.
+- IPv6 packets with a Fragment header before other extension headers are
+  now parsed correctly.
+- The ICMPv6 Parameter Problem sent for a Routing Header with Segments Left
+  now points to the Segments Left field. Previously the pointer was off
+  by one byte, and nested Routing Headers could give the wrong pointer.
+- ICMP errors quoting a truncated TCP header or a truncated fragment are
+  now translated instead of dropped.
+- Tayga no longer sends ICMPv4 errors in response to non-first fragments.
+- Invalid prefix lengths in `map` entries are now rejected.
+- Unused header fields in generated packets are now zeroed.
+- Log messages written to stdout are flushed immediately, so they appear
+  promptly when stdout is a pipe, such as under a service manager or in a
+  container.
+- Building outside of a Git checkout, such as from a release tarball, no
+  longer overwrites `version.h` with empty version information.
+- Fixed the `TAYGA_ADDR4` environment variable being ignored by the
+  `tayga-nat64` container.
+
+### Security
+
+- When started with `--user` but not `--group`, Tayga previously kept the
+  root group after dropping privileges.
+  It now drops to the user's primary group.
+- An ICMPv6 Parameter Problem message with a pointer value of 2^31 or more
+  caused an out-of-bounds read during translation and likely crash.
+  These messages are now dropped.
+- An ICMPv6 Error containing an embedded packet containing a Routing Header
+  with segments remaining would cause Tayga to improperly reply to this
+  embedded packet, causing a potential infinite reply chain.
+  Embedded packet errors are now ignored in this case. 
 
 ## [0.9.6] - 2026-01-02
 

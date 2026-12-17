@@ -12,6 +12,9 @@ Type=notify
 # Ensure sbin directories are searched for the tayga binary
 ExecSearchPath=/usr/local/sbin:/usr/sbin
 ExecStart=tayga --config /etc/tayga/%i.conf --journal --nodetach
+# SIGHUP reloads the map-file and writes the dynamic map database.
+# Absolute path, as ExecSearchPath above does not include /bin
+ExecReload=/bin/kill -HUP $MAINPID
 
 # Hardening options
 PrivateTmp=true
