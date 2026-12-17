@@ -13,7 +13,7 @@ from test_env import (
     route_dest,
 )
 from random import randbytes
-from scapy.all import IP, ICMP, UDP, IPv6, Raw, TCP
+from scapy.all import IP, ICMP, UDP, IPv6, Raw, TCP, Padding
 from scapy.layers.inet6 import (
     ICMPv6DestUnreach,
     ICMPv6PacketTooBig,
@@ -279,7 +279,11 @@ def ip_val(pkt):
     res.compare("TTL",pkt[IP].ttl,expect_ref[IPv6].hlim-3) #test setup has 3 trips
     res.compare("Src",pkt[IP].src,str(expect_sa))
     res.compare("Dest",pkt[IP].dst,str(expect_da))
-    res.compare("Payload",pkt[Raw].load,expect_ref[Raw].load)
+    # Data beyond the transport length (e.g. UDP length) is dissected as Padding
+    pload = pkt[Raw].load
+    if pkt.haslayer(Padding):
+        pload += pkt[Padding].load
+    res.compare("Payload",pload,expect_ref[Raw].load)
     # If checksum expected, check it
     if expect_csum < 0:
         pass
@@ -383,8 +387,9 @@ def ip6_nest_val(pkt):
             res.compare("Payload",pkt[IPerror6].load,expect_ref[Raw].load[0:pload_len])
         elif expect_ref.haslayer(Raw):
             #Payload may be truncated, as long as total length is at least 128 bytes
+            #(or the whole reference payload, if the reference is shorter than that)
             pload_len = len(pkt[IPerror6].load)
-            res.check("Payload Length >= 128",((pload_len + 40) >= 128))
+            res.check("Payload Length >= 128",((pload_len + 40) >= min(128, 40 + len(expect_ref[Raw].load))))
             res.compare("Payload",pkt[IPerror6].load,expect_ref[Raw].load[0:pload_len])
         elif expect_ref.haslayer(ICMP):
             #Check that we got an echo request back
@@ -451,8 +456,9 @@ def ip_nest_val(pkt):
             res.compare("Payload",pkt[IPerror].load,expect_ref[Raw].load[0:pload_len])
         elif expect_ref.haslayer(Raw):
             #Payload may be truncated, as long as total length is at least 128 bytes
+            #(or the whole reference payload, if the reference is shorter than that)
             pload_len = len(pkt[IPerror].load)
-            res.check("Payload Length >= 128",((pload_len + 20) >= 128))
+            res.check("Payload Length >= 128",((pload_len + 20) >= min(128, 20 + len(expect_ref[Raw].load))))
             res.compare("Payload",pkt[IPerror].load,expect_ref[Raw].load[0:pload_len])
         elif expect_ref.haslayer(ICMP):
             #Check that we got an echo request back
@@ -1229,25 +1235,9 @@ def sec_4_4():
     # Embedded TCP header truncated by the quote: translated as-is, without
     # adjusting the TCP checksum (which is not present in the quote)
     tcp = bytes(TCP(sport=666,dport=667,flags="S",seq=420))[:12]
-    inner = IP(dst=in4_dst,src=in4_src,proto=6,len=20+20,ttl=64) / Raw(tcp)
-    send_pkt = IP(dst=str(test.public_ipv6_xlate),src=str(test.public_ipv4)) / ICMP(type=3,code=1) / inner
-    def short_tcp6_val(pkt):
-        res = test_result()
-        res.check("Contains IPv6 Inner",pkt.haslayer(IPerror6))
-        if res.has_fail:
-            return res
-        res.compare("Src Outer",pkt[IPv6].src,str(expect_sa))
-        res.compare("Dest Outer",pkt[IPv6].dst,str(expect_da))
-        res.compare("Type Outer",pkt.getlayer(2).type,expect_type)
-        res.compare("Code Outer",pkt.getlayer(2).code,expect_code)
-        res.compare("Src Inner",pkt[IPerror6].src,str(expect_sa2))
-        res.compare("Dest Inner",pkt[IPerror6].dst,str(expect_da2))
-        res.compare("NH Inner",pkt[IPerror6].nh,6)
-        res.compare("Length Inner",pkt[IPerror6].plen,20)
-        res.compare("Quoted TCP",bytes(pkt[IPerror6].payload),tcp)
-        return res
-    test.send_and_check(send_pkt,short_tcp6_val, "Embedded truncated TCP header")
-    expect_ref = None
+    expect_ref = IP(dst=in4_dst,src=in4_src,proto=6,len=20+20,ttl=64) / Raw(tcp)
+    send_pkt = IP(dst=str(test.public_ipv6_xlate),src=str(test.public_ipv4)) / ICMP(type=3,code=1) / expect_ref
+    test.send_and_check(send_pkt,ip6_nest_val, "Embedded truncated TCP header")
 
     (expect_sa, expect_da, expect_class, expect_type, expect_code) = saved
 
@@ -2062,25 +2052,9 @@ def sec_5_4():
     # Embedded TCP header truncated by the quote: translated as-is, without
     # adjusting the TCP checksum (which is not present in the quote)
     tcp = bytes(TCP(sport=666,dport=667,flags="S",seq=420))[:12]
-    inner = IPv6(dst=in6_dst,src=in6_src,nh=6,plen=20) / Raw(tcp)
-    send_pkt = IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6)) / ICMPv6DestUnreach(code=3) / inner
-    def short_tcp4_val(pkt):
-        res = test_result()
-        res.check("Contains IPv4 Inner",pkt.haslayer(IPerror))
-        if res.has_fail:
-            return res
-        res.compare("Src Outer",pkt[IP].src,str(expect_sa))
-        res.compare("Dest Outer",pkt[IP].dst,str(expect_da))
-        res.compare("Type Outer",pkt[ICMP].type,expect_type)
-        res.compare("Code Outer",pkt[ICMP].code,expect_code)
-        res.compare("Src Inner",pkt[IPerror].src,str(expect_sa2))
-        res.compare("Dest Inner",pkt[IPerror].dst,str(expect_da2))
-        res.compare("Proto Inner",pkt[IPerror].proto,6)
-        res.compare("Length Inner",pkt[IPerror].len,20+20)
-        res.compare("Quoted TCP",bytes(pkt[IPerror].payload),tcp)
-        return res
-    test.send_and_check(send_pkt,short_tcp4_val, "Embedded truncated TCP header")
-    expect_ref = None
+    expect_ref = IPv6(dst=in6_dst,src=in6_src,nh=6,plen=20) / Raw(tcp)
+    send_pkt = IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6)) / ICMPv6DestUnreach(code=3) / expect_ref
+    test.send_and_check(send_pkt,ip_nest_val, "Embedded truncated TCP header")
 
     # Inner packets which tayga cannot translate are dropped, with no error generated
 
@@ -2165,15 +2139,9 @@ def sec_5_5():
     udp = UDP(sport=666,dport=667)
     balance = IP(bytes(ip4 / udp / Raw(bytes(2))))[UDP].chksum
     data = Raw(balance.to_bytes(2, "big"))
-    expected = bytes(ip4 / UDP(sport=666,dport=667,chksum=0xFFFF) / data)[20:]
-    def validate_zero(pkt):
-        res = test_result()
-        res.check("Contains IPv4", pkt.haslayer(IP))
-        if not res.has_fail:
-            res.compare("IPv4 payload", bytes(pkt[IP].payload), expected)
-        return res
-    test.send_and_check(IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6)) / udp / data,
-                        validate_zero, "UDP adjusted zero checksum")
+    expect_ref = IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6),plen=8+2) / udp / data
+    expect_csum = 0xFFFF
+    test.send_and_check(expect_ref,ip_val, "UDP adjusted zero checksum")
 
     # UDP Header w/o checksum w/ drop behavior
     expect_ref = IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6),plen=8+16) \
@@ -2212,15 +2180,9 @@ def sec_5_5():
 
     # The checksum covers only the UDP length: A is the last octet of the
     # datagram, B is trailing IP data which must be carried but not summed
-    expected = bytes(IP(src=str(expect_sa),dst=str(expect_da)) / UDP(sport=666,dport=667,len=9) / Raw(b"A"))[20:] + b"B"
-    def validate_padded(pkt):
-        res = test_result()
-        res.check("Contains IPv4", pkt.haslayer(IP))
-        if not res.has_fail:
-            res.compare("IPv4 payload", bytes(pkt[IP].payload), expected)
-        return res
-    test.send_and_check(ip6 / UDP(sport=666,dport=667,len=9,chksum=0) / Raw(b"AB"), validate_padded,
-                        "UDP odd length with trailing data, calculate")
+    expect_csum = IP(bytes(IP(src=str(expect_sa),dst=str(expect_da)) / UDP(sport=666,dport=667,len=9) / Raw(b"A")))[UDP].chksum
+    expect_ref = IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6),plen=8+2) / UDP(sport=666,dport=667,len=9,chksum=0) / Raw(b"AB")
+    test.send_and_check(expect_ref,ip_val, "UDP odd length with trailing data, calculate")
 
     # ICMP Header
     expect_type = 8
@@ -2304,4 +2266,4 @@ time.sleep(1)
 
 test.cleanup()
 #Print test report (expected pass/fail count)
-test.report(281,1)
+test.report(292,1)
