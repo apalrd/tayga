@@ -173,7 +173,8 @@ dynamic-pool 192.168.255.0/24
 # May be set to 0 to disable multiqueue behavior
 #
 # Default value: number of CPU cores, max 64
-# If multiqueue support is not compiled in, this has no effect
+# On platforms without multiqueue support, tayga will refuse to start if
+# this option is set
 #workers 4
 
 #
@@ -193,7 +194,7 @@ dynamic-pool 192.168.255.0/24
 #
 # If Tayga should bring up the tun device (Linux only)
 #
-# Default no, valid values are 'yes' or 'up'
+# Default no, valid values are 'yes' or 'no'
 #
 #tun-up yes
 

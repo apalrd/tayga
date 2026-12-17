@@ -14,8 +14,8 @@ stateless NAT64 daemon. It must exist and contain the mandatory
 configuration items or **tayga** will refuse to run.
 
 The configuration directives are listed below. With the exception of the
-**map** directive, only one instance of each directive may appear in
-tayga.conf.
+**map**, **tun-ip** and **tun-route** directives, only one instance of
+each directive may appear in tayga.conf.
 
 **tun-device** *device*
 :   Name of the network interface that will be created by the kernel TUN
@@ -25,9 +25,15 @@ tayga.conf.
     for example), it will be created automatically when the **tayga**
     daemon starts and destroyed when the daemon exits.
 
-    Note that **tayga** does not configure the host-side parameters of
+    By default, **tayga** does not configure the host-side parameters of
     *device*. This must be done by the system administrator using the
-    ifconfig(8), route(8), and/or ip(8) commands.
+    ifconfig(8), route(8), and/or ip(8) commands, or on Linux with the
+    **tun-up**, **tun-ip** and **tun-route** directives.
+
+    On Linux, **tayga** opens *device* in multi-queue mode. A persistent
+    interface created without multi-queue support (for example, by
+    **\-\-mktun** from a version of **tayga** before 0.9.7) must be
+    removed and created again.
 
     This configuration directive is mandatory.
 
@@ -94,9 +100,9 @@ tayga.conf.
 
 **dynamic-pool** *ipv4_address/length*
 :   Address prefix containing addresses available to be assigned to IPv6
-    hosts. *length* must be 31 or less, as the lowest-numbered address
-    in the prefix is considered reserved and will not be used for dynamic
-    assignment.
+    hosts. *length* must be between 8 and 31, as the lowest-numbered
+    address in the prefix is considered reserved and will not be used for
+    dynamic assignment.
 
     If **tayga** receives an IPv6 packet to be translated with an IPv6
     source address that does not match any existing mapping rules (as
@@ -138,7 +144,7 @@ tayga.conf.
 :   The path to a file which contains reloadable map entries. As with the
     **tayga.conf** file, this file may contain multiple *map* entries. 
     The contents of this file will be loaded on startup, and reloaded
-    when Tayga receives SIGHUP. 
+    when Tayga receives SIGHUP. See **SIGNALS** in tayga(8).
 
     Mapping entries loaded from the **map-file** cannot modify mapping
     entries created from **tayga.conf**, or non-static map types. 
@@ -156,13 +162,13 @@ tayga.conf.
     checksum. Additionally, Tayga also allows the option of forwarding
     **\[fwd\]** the packet anyway
 
-    For IPv4-to-IPv6 translation, **calc** requires a complete UDP datagram
+    In both translation directions, **calc** requires a complete UDP datagram
     when the checksum is missing. Tayga does not reassemble fragments, so
     it drops a first fragment that needs a checksum. If the first fragment
     already carries a checksum, Tayga adjusts it during translation.
     Enable **log drop** to record dropped packets.
 
-**log** *drop|reject|self*
+**log** *drop|reject|icmp|self|dyn*
 :   Configure logging of packets. By default, Tayga only logs errors
     within Tayga itself. To log errors in packet translation, list one
     or more log option.
@@ -176,6 +182,8 @@ tayga.conf.
     Packet Too Big or Time Exceeded)
 
     *self* - Log packets which were destined for Tayga itself
+
+    *dyn* - Log changes to dynamic pool address assignments
 
     No packet logging is enabled by default
 
@@ -211,6 +219,16 @@ tayga.conf.
 **tun-route** *destination/prefix*
 :   Configure a route for the TUN interface. May be specified multiple
     times. Only supported on Linux.
+
+**workers** *count*
+:   Number of worker threads that **tayga** will start to translate
+    packets, each reading from its own queue of the TUN interface.
+    *count* may be between 0 and 64. If set to 0, packets are translated
+    by the main thread only.
+
+    Defaults to the number of CPU cores, up to 64. Only supported on
+    Linux; on other platforms, **tayga** will refuse to start if this
+    directive is present.
 
 # SEE ALSO
 

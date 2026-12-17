@@ -61,14 +61,25 @@ network interface.
 **-c** *configfile* | **\-\-config** *configfile*
 :   Read configuration options from *configfile*
 
-**-d**
-:   Enable debug messages (enables **\-\-nodetach** as well)
+**-d** | **\-\-debug**
+:   Enable debug messages (enables **\-\-nodetach** and **\-\-stdout**
+    as well)
 
 **-n** | **\-\-nodetach**
 :   Do not detach from terminal
 
+**\-\-syslog**
+:   Log messages to syslog (default)
+
+**\-\-stdout**
+:   Log messages to standard output
+
+**\-\-journal**
+:   Log messages to the systemd journal
+
 **-u** *userid* | **\-\-user** *userid*
-:   Set uid to *userid* after initialization
+:   Set uid to *userid* after initialization. Unless **\-\-group** is
+    also given, the gid is set to the primary group of *userid*.
 
 **-g** *groupid* | **\-\-group** *groupid*
 :   Set gid to *groupid* after initialization
@@ -78,6 +89,20 @@ network interface.
 
 **-p** *pidfile* | **\-\-pidfile** *pidfile*
 :   Write process ID of daemon to *pidfile*
+
+**-h** | **\-\-help**
+:   Show a help message and exit
+
+# SIGNALS
+
+**SIGHUP**
+:   Reload the map entries from the file named by the **map-file**
+    directive in tayga.conf(5), and write the dynamic map database to
+    *data-dir*. **tayga** keeps running. Map entries in tayga.conf
+    itself are not reloaded.
+
+**SIGINT**, **SIGTERM**, **SIGQUIT**, **SIGUSR1**, **SIGUSR2**
+:   Write the dynamic map database to *data-dir* and exit.
 
 # AUTHOR
 
