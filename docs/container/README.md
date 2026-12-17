@@ -17,7 +17,8 @@ The NAT64 container launch script relies on the following environment variables:
 | `TAYGA_PREF64`        | `64:ff9b::/96`              | IPv6 prefix to be used for NAT64 translation (CIDR notation)                                                                               |
 | `TAYGA_WKPF_STRICT`   | `no`                        | Select if the RFC6052 limitations on use of the well-known prefix (`64:ff9b::/96`) along with non-global IPv4 addresses should be enforced |
 | `TAYGA_LOG`           | `drop reject icmp self dyn` | List of log functions to enable in tayga. See `man 5 tayga.conf` for full description of options.                                          |
-| `TAYGA_ADDR4`         | `192.168.240.1`             | The IPv4 address used by tayga to source ICMPv4 packets. tayga's IPv6 address is generated from this and `PREF64`.                         |
+| `TAYGA_ADDR4`         | `192.168.240.1`             | The IPv4 address used by tayga to source ICMPv4 packets. Unless `TAYGA_ADDR6` is set, tayga's IPv6 address is generated from this and `PREF64`. |
+| `TAYGA_ADDR6`         | (unset)                     | The IPv6 address used by tayga to source ICMPv6 packets. Optional.                                                                         |
 
 ## CLAT Container
 
