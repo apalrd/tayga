@@ -131,7 +131,11 @@ static void log_pkt6(int err, struct pkt *p, const char *msg)
 static uint16_t ip_checksum(void *d, uint32_t c)
 {
 	uint32_t sum = 0xffff;
-	uint16_t *p = d;
+	/* d may point to any struct (e.g. struct ip), so it must be read via a
+	 * may_alias type, or the compiler may reorder prior stores to d after
+	 * the checksum is computed under strict aliasing rules */
+	typedef uint16_t __attribute__((__may_alias__)) u16_alias;
+	const u16_alias *p = d;
 
 	while (c > 1) {
 		sum += *p++;
