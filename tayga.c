@@ -276,17 +276,12 @@ int main(int argc, char **argv)
 		{ "stdout", 0, 0, 0 },
 		{ "journal", 0, 0, 0 },
 		{ "help", 0, 0, 'h' },
-		{ "syslog", 0, 0, 0 },
-		{ "stdout", 0, 0, 0 },
-		{ "journal", 0, 0, 0 },
-		{ "help", 0, 0, 'h' },
 		{ "config", 1, 0, 'c' },
 		{ "nodetach", 0, 0, 'n' },
 		{ "user", 1, 0, 'u' },
 		{ "group", 1, 0, 'g' },
 		{ "chroot", 0, 0, 'r' },
 		{ "pidfile", 1, 0, 'p' },
-		{ "debug", 0, 0, 'd' },
 		{ "debug", 0, 0, 'd' },
 		{ 0, 0, 0, 0 }
 	};
