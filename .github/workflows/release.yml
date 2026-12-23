@@ -39,20 +39,17 @@ jobs:
         run: make test
 
   # ---------------------------------------------------------------------------
-  # 2. Man pages + release metadata + tag
+  # 2. Check the release is prepared, then tag
   #
-  #    Commits pushed to the branch, in order:
-  #      A. regenerated man pages (skipped if unchanged)
-  #      B. adds the `release` file          <- the tag points HERE
-  #      C. reverts B
-  #
-  #    GitHub's auto-generated source .tar.gz/.zip for the tag is built from B,
-  #    so it contains the `release` file (the Makefile reads it to produce
-  #    version.h without git). Because B stays in the branch history, `git
-  #    describe` on later commits still finds the tag (e.g. v0.9.7-3-gabc1234),
-  #    and because C reverts it, the branch tip never carries the release file.
-  #    Branch and tag are pushed atomically: if the branch moved while the
-  #    workflow ran, nothing is pushed and no tag is created.
+  #    Nothing is committed here: main only accepts changes through a pull
+  #    request. The pre-release PR must already have
+  #      - set TAYGA_VERSION in version.h to the version being released, and
+  #      - regenerated the man pages with `make man`.
+  #    This job checks both, then tags the commit the workflow runs on and
+  #    pushes only the tag. Because the tag is on the branch, `git describe`
+  #    on later commits finds it (e.g. 0.9.7-3-gabc1234). GitHub's source
+  #    tarball for the tag contains version.h, with TAYGA_COMMIT filled in by
+  #    export-subst, so it builds without git.
   # ---------------------------------------------------------------------------
   tag-rel:
     needs: unit-test
@@ -69,42 +66,33 @@ jobs:
             echo "::error::Invalid version tag '$VER'"; exit 1
           fi
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - name: Refuse to overwrite an existing tag
         run: |
           if git ls-remote --exit-code --tags origin "refs/tags/${VER}" >/dev/null; then
             echo "::error::Tag ${VER} already exists"; exit 1
           fi
+      - name: Check version.h carries the release version
+        run: |
+          file_ver=$(sed -n -E 's/.*define[[:space:]]+TAYGA_VERSION[[:space:]]+"([^"]*)".*/\1/p' version.h)
+          if [ "${file_ver}" != "${VER}" ]; then
+            echo "::error::version.h has TAYGA_VERSION '${file_ver}', expected '${VER}'. Update it in the pre-release PR."
+            exit 1
+          fi
       - name: Install pandoc
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends pandoc
-      - name: Configure git
+      - name: Check man pages are generated from the docs and carry the release version
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-      - name: Generate man pages and commit them (commit A)
-        run: |
-          make man RELEASE="${VER}"
-          git add -f tayga.8 tayga.conf.5
-          if git diff --cached --quiet; then
-            echo "Man pages unchanged, nothing to commit"
-          else
-            git commit -m "Update man pages for ${VER}"
+          pandoc --version | head -n 1
+          if ! make man-check RELEASE="${VER}"; then
+            echo "::error::Man pages are out of date. Run 'make man' in the pre-release PR."
+            exit 1
           fi
-      - name: Create tagged release commit and revert it (commits B and C)
+      - name: Tag and push the tag
         run: |
-          {
-            echo "RELEASE=${VER}"
-            echo "COMMIT=$(git rev-parse HEAD)"
-          } > release
-          git add -f release
-          git commit -m "Release ${VER}: add release metadata"
-          git tag "${VER}"
-          git revert --no-edit HEAD
-      - name: Push branch and tag atomically
-        run: git push --atomic origin "HEAD:refs/heads/${GITHUB_REF_NAME}" "refs/tags/${VER}"
+          git tag "${VER}" "${GITHUB_SHA}"
+          git push origin "refs/tags/${VER}"
 
   # ---------------------------------------------------------------------------
   # 3. Static binaries (Alpine/musl) + integration tests, per architecture.
@@ -133,7 +121,8 @@ jobs:
       - name: Build static binary and run unit tests on musl (Alpine)
         run: |
           docker run --rm -v "$PWD":/src -w /src "$ALPINE_IMAGE" sh -euc '
-            apk add --no-cache gcc make libc-dev linux-headers
+            apk add --no-cache gcc make libc-dev linux-headers git
+            git config --global --add safe.directory /src
             make static
             make test
           '
@@ -144,7 +133,10 @@ jobs:
         run: |
           file tayga
           file tayga | grep -Eq 'statically linked|static-pie linked'
-          grep -q "${VER}" version.h
+          # usage() prints the version to stderr and exits non-zero
+          out=$(./tayga --help 2>&1 || true)
+          printf '%s\n' "$out" | head -n 1
+          printf '%s\n' "$out" | grep -xF "TAYGA version ${VER}"
 
       - name: Stage binary
         run: |
