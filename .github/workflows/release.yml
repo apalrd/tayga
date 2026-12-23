@@ -42,10 +42,11 @@ jobs:
   # 2. Check the release is prepared, then tag
   #
   #    Nothing is committed here: main only accepts changes through a pull
-  #    request. The pre-release PR must already have
-  #      - set TAYGA_VERSION in version.h to the version being released, and
-  #      - regenerated the man pages with `make man`.
-  #    This job checks both, then tags the commit the workflow runs on and
+  #    request. The pre-release PR must already have run
+  #    `make man RELEASE=<version>`, which regenerates the man pages and sets
+  #    TAYGA_VERSION in version.h. This job checks version.h (the man pages
+  #    are not compared: pandoc output differs between pandoc versions), then
+  #    tags the commit the workflow runs on and
   #    pushes only the tag. Because the tag is on the branch, `git describe`
   #    on later commits finds it (e.g. 0.9.7-3-gabc1234). GitHub's source
   #    tarball for the tag contains version.h, with TAYGA_COMMIT filled in by
@@ -75,18 +76,7 @@ jobs:
         run: |
           file_ver=$(sed -n -E 's/.*define[[:space:]]+TAYGA_VERSION[[:space:]]+"([^"]*)".*/\1/p' version.h)
           if [ "${file_ver}" != "${VER}" ]; then
-            echo "::error::version.h has TAYGA_VERSION '${file_ver}', expected '${VER}'. Update it in the pre-release PR."
-            exit 1
-          fi
-      - name: Install pandoc
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pandoc
-      - name: Check man pages are generated from the docs and carry the release version
-        run: |
-          pandoc --version | head -n 1
-          if ! make man-check RELEASE="${VER}"; then
-            echo "::error::Man pages are out of date. Run 'make man' in the pre-release PR."
+            echo "::error::version.h has TAYGA_VERSION '${file_ver}', expected '${VER}'. Run 'make man RELEASE=${VER}' in the pre-release PR."
             exit 1
           fi
       - name: Tag and push the tag
