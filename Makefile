@@ -132,13 +132,25 @@ integration: tayga
 	$(IP) netns del tayga-test
 
 # Generate man pages from markdown sources (requires pandoc)
-# RELEASE defaults to the version in version.h, or can be set manually
+# RELEASE defaults to the version in version.h. Setting it manually
+# (`make man RELEASE=x.y.z`, the pre-release step) also sets TAYGA_VERSION
+# in version.h, so the man pages and version.h always agree.
 RELEASE ?= $(FILE_VERSION)
 MAN_DATE ?= $(shell date '+%B %Y')
 MAN_PAGES := tayga.8 tayga.conf.5
 
 .PHONY: man
+man: export RELEASE := $(RELEASE)
 man:
+ifneq ($(origin RELEASE),file)
+	@printf '%s\n' "$$RELEASE" | grep -Eqx '[A-Za-z0-9][A-Za-z0-9._+-]*' \
+	  || { echo "Invalid RELEASE '$$RELEASE'"; exit 1; }
+	sed -E "s/^(#define[[:space:]]+TAYGA_VERSION[[:space:]]+)\"[^\"]*\"/\1\"$$RELEASE\"/" \
+	  version.h > version.h.new
+	mv version.h.new version.h
+	@grep -qF "\"$$RELEASE\"" version.h \
+	  || { echo "Could not set TAYGA_VERSION in version.h"; exit 1; }
+endif
 	for page in $(MAN_PAGES); do \
 	  $(PANDOC) -s -t man -M footer="TAYGA $(RELEASE)" -M date="$(MAN_DATE)" \
 	    docs/man/$$page.md -o $$page || exit 1; \
