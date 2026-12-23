@@ -6,7 +6,7 @@ The format of this file is based on [Keep a Changelog][keepachangelog].
 
 ## [Unreleased]
 
-## [0.9.7] - 2026-12-17
+## [0.9.7] - 2026-12-23
 
 ### Added
 
@@ -85,10 +85,12 @@ The format of this file is based on [Keep a Changelog][keepachangelog].
 - An ICMPv6 Parameter Problem message with a pointer value of 2^31 or more
   caused an out-of-bounds read during translation and likely crash.
   These messages are now dropped.
+  ([GHSA-jw75-v248-rq8f][GHSA-jw75-v248-rq8f])
 - An ICMPv6 Error containing an embedded packet containing a Routing Header
   with segments remaining would cause Tayga to improperly reply to this
   embedded packet, causing a potential infinite reply chain.
-  Embedded packet errors are now ignored in this case. 
+  Embedded packet errors are now ignored in this case.
+  ([GHSA-gpxq-j6rf-wcw5][GHSA-gpxq-j6rf-wcw5])
 
 ## [0.9.6] - 2026-01-02
 
@@ -185,3 +187,5 @@ The format of this file is based on [Keep a Changelog][keepachangelog].
   the local-use translation prefix `64:ff9b:1::/96`.
 
 [keepachangelog]: https://keepachangelog.com/en/1.1.0/
+[GHSA-jw75-v248-rq8f]: https://github.com/apalrd/tayga/security/advisories/GHSA-jw75-v248-rq8f
+[GHSA-gpxq-j6rf-wcw5]: https://github.com/apalrd/tayga/security/advisories/GHSA-gpxq-j6rf-wcw5
