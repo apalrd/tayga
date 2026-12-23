@@ -108,13 +108,15 @@ jobs:
         with:
           ref: ${{ inputs.ver }}
 
+      # IS_GCC= turns off sanitizers and coverage: Alpine's gcc has no sanitizer
+      # libraries on aarch64. The unit-test job runs them natively on Ubuntu.
       - name: Build static binary and run unit tests on musl (Alpine)
         run: |
           docker run --rm -v "$PWD":/src -w /src "$ALPINE_IMAGE" sh -euc '
             apk add --no-cache gcc make libc-dev linux-headers git
             git config --global --add safe.directory /src
             make static
-            make test
+            make test IS_GCC=
           '
           # Files were created as root inside the container
           sudo chown -R "$(id -u):$(id -g)" .
@@ -139,6 +141,11 @@ jobs:
           name: bin-${{ matrix.arch }}
           path: dist/${{ env.BIN_NAME }}
           if-no-files-found: error
+
+      - name: Install integration test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-pyroute2 python3-scapy
 
       # The static binary is up to date, so `make integration` will not rebuild it.
       - name: Run integration tests
