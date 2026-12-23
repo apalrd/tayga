@@ -259,12 +259,33 @@ void create_cache(void)
 	}
 }
 
-/* This must be called within cache mutex lock */
+/**
+ * @brief Insert an address pair into the cache
+ *
+ * Callers do the cache lookup and the insert after a miss under two
+ * separate acquisitions of cache_mutex, so another worker may have
+ * inserted the same pair in between. Return that entry if so, rather
+ * than adding a duplicate: lookups would only ever refresh one of the
+ * two, and the stale one would age out and report the dynamic map as
+ * idle while it is still in use.
+ *
+ * This must be called within cache mutex lock
+ */
 static struct cache_entry *cache_insert(const struct in_addr *addr4,
 		const struct in6_addr *addr6,
 		uint32_t hash4, uint32_t hash6)
 {
+	struct list_head *entry;
 	struct cache_entry *c;
+
+	list_for_each(entry, &gcfg.hash_table6[hash6]) {
+		c = list_entry(entry, struct cache_entry, hash6);
+		if (IN6_ARE_ADDR_EQUAL(addr6, &c->addr6) &&
+				addr4->s_addr == c->addr4.s_addr) {
+			c->last_use = now;
+			return c;
+		}
+	}
 
 	if (list_empty(&gcfg.cache_pool))
 		return NULL;
