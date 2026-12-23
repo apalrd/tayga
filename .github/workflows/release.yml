@@ -240,9 +240,9 @@ jobs:
           if-no-files-found: error
 
   # ---------------------------------------------------------------------------
-  # 5. Publish the GitHub release. Only runs if every job above succeeded, so
-  #    a failing integration test or container build never produces a
-  #    published release.
+  # 5. Create the GitHub release as a draft. Only runs if every job above
+  #    succeeded, so a failing integration test or container build never
+  #    produces a release. Edit the notes and publish the draft by hand.
   # ---------------------------------------------------------------------------
   publish:
     needs: [build-rel, container-rel]
@@ -265,5 +265,6 @@ jobs:
             --repo "${GITHUB_REPOSITORY}" \
             --verify-tag \
             --title "${VER}" \
+            --draft \
             --generate-notes \
             ./*
