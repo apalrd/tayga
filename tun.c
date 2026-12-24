@@ -281,10 +281,38 @@ int netlink_route_dev_modify(int ifidx,
 	return netlink_wait_for_ack(fd);
 }
 
+/* Added in Linux 7.4, may be missing from the installed kernel headers */
+#ifndef IFF_BACKPRESSURE
+#define IFF_BACKPRESSURE 0x0080
+#endif
+
+/**
+ * @brief Get the TUNSETIFF flags to attach to the tun device with
+ *
+ * With IFF_BACKPRESSURE, the kernel leaves packets in the qdisc when a queue
+ * of the tun device is full, instead of dropping them.
+ *
+ * @param tun_fd Open file descriptor of /dev/net/tun
+ * @return Flags supported by the running kernel
+ */
+static short tun_attach_flags(int tun_fd)
+{
+	unsigned int features = 0;
+	short flags = IFF_TUN | IFF_MULTI_QUEUE;
+
+	if (ioctl(tun_fd, TUNGETFEATURES, &features) == 0 &&
+			(features & IFF_BACKPRESSURE)) {
+		slog(LOG_DEBUG, "Using tun queue backpressure\n");
+		flags |= IFF_BACKPRESSURE;
+	}
+	return flags;
+}
+
 int tun_setup(int do_mktun, int do_rmtun)
 {
 	struct ifreq ifr;
 	int fd;
+	short attach_flags;
 
 	gcfg.tun_fd = open("/dev/net/tun", O_RDWR);
 	if (gcfg.tun_fd < 0) {
@@ -293,8 +321,9 @@ int tun_setup(int do_mktun, int do_rmtun)
 		return ERROR_REJECT;
 	}
 
+	attach_flags = tun_attach_flags(gcfg.tun_fd);
 	memset(&ifr, 0, sizeof(ifr));
-	ifr.ifr_flags = IFF_TUN | IFF_MULTI_QUEUE;
+	ifr.ifr_flags = attach_flags;
 	strcpy(ifr.ifr_name, gcfg.tundev);
 	if (ioctl(gcfg.tun_fd, TUNSETIFF, &ifr) < 0) {
 		slog(LOG_CRIT, "Unable to attach tun device %s, aborting: "
@@ -423,7 +452,7 @@ int tun_setup(int do_mktun, int do_rmtun)
 
 	/* Setup multiqueue additional queues */
 	memset(&ifr, 0, sizeof(ifr));
-	ifr.ifr_flags = IFF_TUN | IFF_MULTI_QUEUE;
+	ifr.ifr_flags = attach_flags;
 	strcpy(ifr.ifr_name, gcfg.tundev);
 	for(int i = 0; i < gcfg.workers; i++) {
 		gcfg.tun_fd_addl[i] = open("/dev/net/tun", O_RDWR);

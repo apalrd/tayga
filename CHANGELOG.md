@@ -6,6 +6,12 @@ The format of this file is based on [Keep a Changelog][keepachangelog].
 
 ## [Unreleased]
 
+### Changed
+
+- On Linux 7.4 and later, Tayga enables backpressure on its tun device.
+  Packets now wait in the qdisc of the tun device when Tayga cannot keep up
+  with a burst, instead of being dropped by the kernel.
+
 ## [0.9.7] - 2026-12-23
 
 ### Added
