@@ -23,6 +23,10 @@ The format of this file is based on [Keep a Changelog][keepachangelog].
   IPv4 TOS / IPv6 Traffic Class to that value, as allowed by RFC7915. The
   ECN bits are always copied. The default, `copy`, retains the previous
   behavior.
+- Added the option `tun-backpressure`.
+  When enabled, packets wait in the qdisc of the tun device when Tayga
+  cannot keep up with a burst, instead of being dropped by the kernel.
+  Requires Linux 7.4 or later.
 
 ### Changed
 

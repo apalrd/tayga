@@ -265,6 +265,19 @@ each directive may appear in tayga.conf.
     bringing up the interface and configuring its parameters (addresses,
     routes, etc) manually. Only supported on Linux.
 
+**tun-backpressure** *yes|no*
+:   Configure whether packets wait in the qdisc of the TUN interface when
+    Tayga cannot keep up with a burst, instead of being dropped by the
+    kernel. This avoids packet loss, but can increase latency under
+    sustained load, depending on the qdisc.
+
+    Using a qdisc like fq_codel on all queues of the TUN interface limits
+    the added latency. The kernel may use pfifo_fast for some of the queues
+    even if another default qdisc is configured.
+
+    Disabled by default. Requires Linux 7.4 or later, on older kernels
+    Tayga logs a warning and ignores this option.
+
 **tun-ip** *ip_address/prefix*
 :   Configure an IP address and prefix for the TUN interface. May be
     specified multiple times. Only supported on Linux.

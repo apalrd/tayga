@@ -238,6 +238,17 @@ dynamic-pool 192.168.255.0/24
 
 
 #
+# If packets should wait in the qdisc of the tun device when tayga cannot keep
+# up with a burst, instead of being dropped (Linux 7.4 or later only)
+#
+# This can increase latency under sustained load, depending on the qdisc
+#
+# Default no, valid values are 'yes' or 'no'
+#
+#tun-backpressure yes
+
+
+#
 # IP Address to add to the tun device (Linux only)
 #
 # Must be specified as a single address or CIDR notation
