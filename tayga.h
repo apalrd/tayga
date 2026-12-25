@@ -100,6 +100,10 @@ struct tun_pi {
 #define ICMP_PARAMPROB_ERRATPTR 0
 #endif
 
+#ifndef IPTOS_DSCP_MASK
+#define IPTOS_DSCP_MASK	0xfc
+#endif
+
 /* These ones are lacking in musl */
 #ifndef IPV6_VERSION
 #define IPV6_VERSION 0x60
@@ -313,6 +317,11 @@ enum flow_label_mode {
 	FLOW_LABEL_5TUPLE	//3-tuple plus ports / ICMP identifier
 };
 
+/// DiffServ options (IPv4 TOS / IPv6 Traffic Class)
+/// diffserv_4to6 / diffserv_6to4 hold DIFFSERV_COPY or a DSCP value 0-63
+#define DIFFSERV_COPY	-1
+#define DSCP_MAX		(IPTOS_DSCP_MASK >> 2)	//63
+
 /// HalfSipHash-1-3 state, see addr_hash_init / addr_hash / addr_hash_final
 struct addr_hash_state {
 	uint32_t v[4];
@@ -368,6 +377,8 @@ struct config {
 	int log_opts;
 	enum udp_cksum_mode udp_cksum_mode;	
 	enum flow_label_mode flow_label_mode;
+	int diffserv_4to6;	//DIFFSERV_COPY or DSCP 0-63
+	int diffserv_6to4;	//DIFFSERV_COPY or DSCP 0-63
 	enum {
 		LOG_TO_SYSLOG = 0,
 		LOG_TO_STDOUT = 1,

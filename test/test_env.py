@@ -133,6 +133,8 @@ class confgen:
         self.udp_cksum_mode = None
         self.flow_label = None
         self.icmp_unmapped_src = None
+        self.diffserv_4to6 = None
+        self.diffserv_6to4 = None
         self.map_file_entries = []
         self.map_file_path = "test/tayga.map"
         self.map_file_created = False
@@ -171,6 +173,10 @@ class confgen:
                 conf_file.write("udp-cksum-mode "+self.udp_cksum_mode+"\n")
             if self.flow_label is not None:
                 conf_file.write("flow-label "+self.flow_label+"\n")
+            if self.diffserv_4to6 is not None:
+                conf_file.write("diffserv-4to6 "+str(self.diffserv_4to6)+"\n")
+            if self.diffserv_6to4 is not None:
+                conf_file.write("diffserv-6to4 "+str(self.diffserv_6to4)+"\n")
 
 
 
