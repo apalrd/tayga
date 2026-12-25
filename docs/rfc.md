@@ -37,7 +37,17 @@ RFC7757 specifies that a packet should follow the EAM region according to a long
 
 This document specifies how to translate ICMPv6 packets where the source address cannot be translated to IPv4.
 
-TAYGA partially implements this RFC. TAYGA will always use its own `ipv4_addr` under these scenarios. There are currently RFC drafts which will expand this. Additionally, TAYGA does not generate an ICMP extension indicating the original IPv6 address, but would pass an extension if it already exists.
+TAYGA partially implements this RFC. The source address for these translated ICMPv4 errors is set by the `icmp-unmapped-src` directive. It accepts a single IPv4 address (RFC 6791 also allows a pool of addresses, which TAYGA does not support), or `self` to use TAYGA's own `ipv4-addr`. The default is `192.0.0.8`, per [draft-ietf-v6ops-icmpext-xlat-v6only-source](https://datatracker.ietf.org/doc/draft-ietf-v6ops-icmpext-xlat-v6only-source/) (see below).
+
+TAYGA does not generate an ICMP extension indicating the original IPv6 address. TAYGA also currently removes any existing RFC 4884 ICMP extensions when translating ICMP errors in either direction. See [Issue #21](https://github.com/apalrd/tayga/issues/21) and [Issue #47](https://github.com/apalrd/tayga/issues/47).
+
+## draft-ietf-v6ops-icmpext-xlat-v6only-source
+
+[Reference Document](https://datatracker.ietf.org/doc/draft-ietf-v6ops-icmpext-xlat-v6only-source/)
+
+This draft (referenced as a SHOULD by [draft-ietf-v6ops-rfc7915-bis](https://datatracker.ietf.org/doc/draft-ietf-v6ops-rfc7915-bis/)) updates RFC 6791 and RFC 7915. When an ICMPv6 error's source address cannot be mapped to IPv4, the translator should use a public IPv4 address if one is available, and otherwise must use the dummy address `192.0.0.8`. It should also add a Node Identification ICMP extension carrying the original IPv6 source address.
+
+TAYGA partially implements this draft. TAYGA uses `192.0.0.8` by default, or the address configured with `icmp-unmapped-src`. TAYGA does not add the Node Identification extension. See [Issue #21](https://github.com/apalrd/tayga/issues/21) and [Issue #47](https://github.com/apalrd/tayga/issues/47).
 
 ## RFC6052
 

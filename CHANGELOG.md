@@ -14,6 +14,19 @@ The format of this file is based on [Keep a Changelog][keepachangelog].
   ICMP identifier for `5tuple`, as allowed by RFC7915-bis. The default,
   `none`, retains the previous behavior.
   
+- Added the option `icmp-unmapped-src <ipv4-addr|self>`. It sets the
+  IPv4 source address of translated ICMPv6 errors whose IPv6 source
+  cannot be mapped to IPv4, such as errors from IPv6-only routers. Previously, Tayga would use 
+  it's own address `ipv4-addr`. 
+
+### Changed
+
+- Translated ICMPv6 errors from unmappable IPv6 sources now use
+  `192.0.0.8` as the IPv4 source by default, per
+  draft-ietf-v6ops-icmpext-xlat-v6only-source. Previously Tayga used
+  its own `ipv4-addr`. Set `icmp-unmapped-src self` to keep the old
+  behavior.
+
 ## [0.9.7] - 2026-12-23
 
 ### Added

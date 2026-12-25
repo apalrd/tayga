@@ -608,7 +608,9 @@ def dynamic_pool():
 
     # Send a v4->v6 without the mapping established (should kick back ICMP)
     expect_da = test.public_ipv4
-    expect_sa = test.tayga_ipv4
+    # The returned ICMP is a translated ICMPv6 Time Exceeded from an
+    # unmappable IPv6 router, so it uses icmp-unmapped-src (default 192.0.0.8)
+    expect_sa = "192.0.0.8"
     expect_data = None
     expect_len = -1
     expect_proto = 1

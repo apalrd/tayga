@@ -151,6 +151,11 @@ static_assert(sizeof(struct ip6_frag) == 8,"Struct ip6_frag must be 8 bytes long
 
 #define	WKPF	(htonl(0x0064ff9b))
 
+/* Default source for translated ICMPv6 errors from unmappable sources (192.0.0.8) */
+#define ICMP_UNMAPPED_SRC_DEFAULT (htonl(0xc0000008))
+/* Magic value for `icmp-unmapped-src self`, resolved to ipv4-addr */
+#define ICMP_UNMAPPED_SRC_SELF (htonl(0xffffffff))
+
 /* Adjusting the MTU by 20 does not leave room for the IP6 fragmentation
    header, for fragments with the DF bit set.  Follow up with BEHAVE on this.
 
@@ -328,6 +333,7 @@ struct config {
 
 	//Map paramters
 	struct in_addr local_addr4;
+	struct in_addr icmp_unmapped_src;
 	struct in6_addr local_addr6;
 	struct list_head map4_list;
 	struct list_head map6_list;

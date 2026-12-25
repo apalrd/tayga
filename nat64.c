@@ -1445,8 +1445,8 @@ static void xlate_6to4_icmp_error(struct pkt *p)
 	//send errors, so treat return of REJECT = DROP
 	if (map_ip6_to_ip4(&header.ip4.ip_src, &p->ip6->ip6_src, 0)) {
 		log_pkt6(LOG_OPT_ICMP,p,"Need to rely on fake source");
-		//fake source IP is our own IP
-		header.ip4.ip_src = gcfg.local_addr4;
+		//fake source IP is icmp-unmapped-src (default 192.0.0.8)
+		header.ip4.ip_src = gcfg.icmp_unmapped_src;
 	}
 
 	if (map_ip6_to_ip4(&header.ip4.ip_dst, &p->ip6->ip6_dst, 0)) {
