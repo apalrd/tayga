@@ -315,6 +315,44 @@ static int config_flow_label(int ln, int arg_count, char **args)
 	return ERROR_NONE;
 }
 
+/* Parse 'copy' or a decimal DSCP value 0-63 */
+static int parse_diffserv(int ln, const char *name, const char *arg, int *out)
+{
+	char *end;
+	long val;
+
+	if (!strcasecmp(arg, "copy")) {
+		*out = DIFFSERV_COPY;
+		return ERROR_NONE;
+	}
+	/* Digits only: reject signs, whitespace and empty strings */
+	if (arg[0] < '0' || arg[0] > '9')
+		goto invalid;
+	val = strtol(arg, &end, 10);
+	if (*end != '\0' || val > DSCP_MAX)
+		goto invalid;
+	*out = (int)val;
+	return ERROR_NONE;
+invalid:
+	slog(LOG_CRIT, "Error: invalid value for %s on line %d (must be copy "
+		"or 0-%d)\n", name, ln, DSCP_MAX);
+	return ERROR_REJECT;
+}
+
+static int config_diffserv_4to6(int ln, int arg_count, char **args)
+{
+	//arg_count unused
+	(void)arg_count;
+	return parse_diffserv(ln, "diffserv-4to6", args[0], &gcfg.diffserv_4to6);
+}
+
+static int config_diffserv_6to4(int ln, int arg_count, char **args)
+{
+	//arg_count unused
+	(void)arg_count;
+	return parse_diffserv(ln, "diffserv-6to4", args[0], &gcfg.diffserv_6to4);
+}
+
 static int config_tun_up(int ln, int arg_count, char **args)
 {
 	//arg_count unused
@@ -821,6 +859,8 @@ struct {
 	{ "wkpf-strict", 		config_wkpf_strict, 	  1 },
 	{ "udp-cksum-mode", 	config_udp_cksum_mode, 	  1 },
 	{ "flow-label", 	config_flow_label, 		1 },
+	{ "diffserv-4to6", 		config_diffserv_4to6, 	  1 },
+	{ "diffserv-6to4", 		config_diffserv_6to4, 	  1 },
 	{ "tun-up", 			config_tun_up, 			  1 },
 	{ "tun-ip", 			config_tun_ip, 			  1 },
 	{ "tun-route", 			config_tun_route, 		  1 },
@@ -852,6 +892,8 @@ int config_init(void)
 	gcfg.wkpf_strict = 1;
 	gcfg.udp_cksum_mode = UDP_CKSUM_DROP;
 	gcfg.flow_label_mode = FLOW_LABEL_NONE;
+	gcfg.diffserv_4to6 = DIFFSERV_COPY;
+	gcfg.diffserv_6to4 = DIFFSERV_COPY;
 	gcfg.workers = -1;
 	INIT_LIST_HEAD(&gcfg.tun_ip4_list);
 	INIT_LIST_HEAD(&gcfg.tun_ip6_list);

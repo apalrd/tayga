@@ -53,6 +53,16 @@ expect_mtu = -1
 expect_sa = ""
 expect_da = ""
 expect_csum = -1
+# Expected outer TOS / Traffic Class of ICMP messages, -1 to skip the check
+expect_tc = -1
+# Configured DSCP (diffserv-4to6 / diffserv-6to4) of the direction under test,
+# -1 for copy
+expect_dscp = -1
+def xlate_tc(tc):
+    if expect_dscp < 0:
+        return tc
+    return (expect_dscp << 2) | (tc & 0x03)
+
 def icmp4_val(pkt):
     res = test_result()
     res.check("Contains IP",pkt.haslayer(IP))
@@ -65,6 +75,8 @@ def icmp4_val(pkt):
     res.compare("Dst IP",pkt[IP].dst,str(expect_da))
     res.compare("Type",pkt[ICMP].type,expect_type)
     res.compare("Code",pkt[ICMP].code,expect_code)
+    if expect_tc >= 0:
+        res.compare("TOS",pkt[IP].tos,expect_tc)
     if expect_id >= 0:
         res.compare("ID",pkt[ICMP].id,expect_id)
     if expect_seq >= 0:
@@ -95,6 +107,8 @@ def icmp6_val(pkt):
     res.compare("Dst IP",pkt[IPv6].dst,str(expect_da))
     res.compare("Type",pkt.getlayer(2).type,expect_type)
     res.compare("Code",pkt.getlayer(2).code,expect_code)
+    if expect_tc >= 0:
+        res.compare("TC",pkt[IPv6].tc,expect_tc)
     if expect_mtu >= 0:
         res.compare("MTU",pkt.getlayer(2).mtu,expect_mtu)
     if expect_ptr >= 0:
@@ -141,7 +155,7 @@ def ip6_val(pkt):
         res.expect("Checksum Non-TCP/UDP/ICMPv6",False,"Cannot check checksum on non-TCP/UDP/ICMPv6 packet")
 
     if expect_ref is not None:
-        res.compare("TC",pkt[IPv6].tc,expect_ref.tos)
+        res.compare("TC",pkt[IPv6].tc,xlate_tc(expect_ref.tos))
         res.compare("FL",pkt[IPv6].fl,expect_fl)
         if expect_frag:
             #Length is total fragment, not including frag hdr
@@ -186,7 +200,7 @@ def ip6_frag_val(pkt):
     else:
         res.compare("Payload",pkt[Raw].load,expect_data)
     if expect_ref is not None:
-        res.compare("TC",pkt[IPv6].tc,expect_ref.tos)
+        res.compare("TC",pkt[IPv6].tc,xlate_tc(expect_ref.tos))
         res.compare("FL",pkt[IPv6].fl,expect_fl)
         if expect_frag:
             res.compare("Length",pkt[IPv6].plen,expect_ref.len - 20 + 8 - expect_len)
@@ -260,7 +274,7 @@ def ip_val(pkt):
     #Field Comparison
     res.compare("Version",pkt[IP].version,4)
     res.compare("IHL",pkt[IP].ihl,5)
-    res.compare("TC",pkt[IP].tos,expect_ref[IPv6].tc)
+    res.compare("TC",pkt[IP].tos,xlate_tc(expect_ref[IPv6].tc))
     #Expected next-header and packet lengths
     expect_len = expect_ref[IPv6].plen+20
     expect_nh = expect_ref[IPv6].nh
@@ -346,7 +360,7 @@ def ip_frag_val(pkt):
     #Field Comparison
     res.compare("Version",pkt[IP].version,4)
     res.compare("IHL",pkt[IP].ihl,5)
-    res.compare("TC",pkt[IP].tos,expect_ref[IPv6].tc)
+    res.compare("TC",pkt[IP].tos,xlate_tc(expect_ref[IPv6].tc))
     res.compare("Src",pkt[IP].src,str(expect_sa))
     res.compare("Dest",pkt[IP].dst,str(expect_da))
     res.compare("Proto",pkt[IP].proto,expect_ref[IPv6].nh)
@@ -392,6 +406,8 @@ def ip6_nest_val(pkt):
     # Compare type/code in ICMP
     res.compare("Type Outer",pkt.getlayer(2).type,expect_type)
     res.compare("Code Outer",pkt.getlayer(2).code,expect_code)
+    if expect_tc >= 0:
+        res.compare("TC Outer",pkt[IPv6].tc,expect_tc)
     #Check that the * next * layer is IPv6
     res.check("Contains IPv6 Inner",pkt.haslayer(IPerror6))
     #Bail so we don't get derefrence errors
@@ -402,7 +418,7 @@ def ip6_nest_val(pkt):
     res.compare("Dest Inner",pkt[IPerror6].dst,str(expect_da2))
     # Use expect ref for comparison of inner packet
     if expect_ref is not None: 
-        res.compare("TC",pkt[IPerror6].tc,expect_ref.tos)
+        res.compare("TC",pkt[IPerror6].tc,xlate_tc(expect_ref.tos))
         res.compare("FL",pkt[IPerror6].fl,expect_fl)
         res.compare("Length",pkt[IPerror6].plen,expect_ref.len - 20)
         if expect_ref.proto != 1:
@@ -462,6 +478,8 @@ def ip_nest_val(pkt):
     # Compare type/code in ICMP
     res.compare("Type Outer",pkt.getlayer(2).type,expect_type)
     res.compare("Code Outer",pkt.getlayer(2).code,expect_code)
+    if expect_tc >= 0:
+        res.compare("TOS Outer",pkt[IP].tos,expect_tc)
     #Check that the * next * layer is IPv4
     res.check("Contains IPv4 Inner",pkt.haslayer(IPerror))
     #Bail so we don't get derefrence errors
@@ -472,7 +490,7 @@ def ip_nest_val(pkt):
     res.compare("Dest Inner",pkt[IPerror].dst,str(expect_da2))
     # Use expect ref for comparison of inner packet
     if expect_ref is not None: 
-        res.compare("TOS",pkt[IPerror].tos,expect_ref.tc)
+        res.compare("TOS",pkt[IPerror].tos,xlate_tc(expect_ref.tc))
         res.compare("Length",pkt[IPerror].len,expect_ref.plen + 20)
         if expect_ref.nh != 58:
             res.compare("Proto",pkt[IPerror].proto,expect_ref.nh)
@@ -646,6 +664,11 @@ def sec_4_1():
     for mode in ["3tuple", "5tuple"]:
         sec_4_1_flow_label(mode)
 
+    # DiffServ (RFC 7915 4.1), for fixed DSCP values
+    # (copy in the default config is checked by all cases above)
+    for dscp in [0, 46]:
+        sec_4_1_diffserv(dscp)
+
 #############################################
 # IPv4 -> IPv6 Flow Label (RFC 7915-bis 3.1)
 #
@@ -731,6 +754,74 @@ def sec_4_1_flow_label(mode):
     fl_compare("ICMP Error UDP inner label", a[1], b[1], not ports_hashed)
 
     test.section("IPv4 -> IPv6 Flow Label "+mode+" (RFC 7915-bis 3.1)")
+
+#############################################
+# IPv4 -> IPv6 DiffServ (RFC 7915 4.1, RFC 7915-bis 3.1)
+#
+# With diffserv-4to6 set to a value, the DSCP of translated packets is set
+# to that value and the ECN bits are copied. This applies to the outer and
+# inner headers of ICMP errors as well.
+#############################################
+def sec_4_1_diffserv(dscp):
+    global expect_sa
+    global expect_da
+    global expect_sa2
+    global expect_da2
+    global expect_data
+    global expect_ref
+    global expect_len
+    global expect_frag
+    global expect_class
+    global expect_type
+    global expect_code
+    global expect_id
+    global expect_seq
+    global expect_tc
+    global expect_dscp
+    test.tayga_conf.default()
+    test.tayga_conf.diffserv_4to6 = dscp
+    test.reload()
+    expect_dscp = dscp
+    expect_len = -1
+    expect_frag = False
+    expect_sa = test.public_ipv4_xlate
+    expect_da = test.public_ipv6
+
+    # Data packets: DSCP only, ECN only (CE), both (AF11 + ECT(1))
+    for tos, name in [(0xb8, "DSCP"), (0x03, "ECN"), (0x29, "DSCP and ECN")]:
+        expect_data = randbytes(128)
+        expect_ref = IP(dst=str(test.public_ipv6_xlate),src=str(test.public_ipv4),proto=16,len=128+20,tos=tos) / Raw(expect_data)
+        test.send_and_check(expect_ref,ip6_val, "DiffServ "+name)
+    expect_ref = None
+
+    # ICMP Echo Request passing through tayga
+    expect_class = ICMPv6EchoRequest()
+    expect_type = 128
+    expect_code = 0
+    expect_id = 31
+    expect_seq = 7
+    expect_tc = xlate_tc(0xbb)
+    send_pkt = IP(dst=str(test.public_ipv6_xlate),src=str(test.public_ipv4),tos=0xbb) / ICMP(type=8,code=0,id=31,seq=7)
+    test.send_and_check(send_pkt,icmp6_val, "DiffServ ICMP Echo")
+    expect_id = -1
+    expect_seq = -1
+
+    # ICMP error: outer and inner headers both use the configured DSCP
+    expect_class = ICMPv6DestUnreach()
+    expect_type = 1
+    expect_code = 0
+    expect_sa2 = test.public_ipv6
+    expect_da2 = test.public_ipv4_xlate
+    expect_tc = xlate_tc(0xb9)
+    expect_data = randbytes(128)
+    expect_ref = IP(dst=str(test.public_ipv4),src=str(test.public_ipv6_xlate),proto=16,len=128+20,ttl=64,tos=0x2a) / Raw(expect_data)
+    send_pkt = IP(dst=str(test.public_ipv6_xlate),src=str(test.public_ipv4),tos=0xb9) / ICMP(type=3,code=1) / expect_ref
+    test.send_and_check(send_pkt,ip6_nest_val, "DiffServ ICMP Error")
+
+    expect_tc = -1
+    expect_dscp = -1
+    expect_ref = None
+    test.section("IPv4 -> IPv6 DiffServ "+str(dscp)+" (RFC 7915 4.1)")
 #############################################
 # ICMPv4 -> ICMPv6 (RFC 7915 4.2)
 #############################################
@@ -1253,20 +1344,27 @@ def sec_4_4():
     global expect_len
     global expect_type
     global expect_code
+    global expect_id
+    global expect_seq
+    global expect_tc
     # Setup config for this section
     test.tayga_conf.default()
     test.reload()
+
+    # ICMP errors generated by tayga always have a TOS of zero, even when the
+    # packet in error is marked (tos=0xbb, EF + CE)
+    expect_tc = 0
 
     # Hop Limit Exceeded in tayga (Data payload)
     expect_sa = str(test.tayga_ipv4)
     expect_da = str(test.public_ipv4)
     expect_type = 11
     expect_code = 0
-    send_pkt = IP(dst=str(test.public_ipv6_xlate),src=str(test.public_ipv4),ttl=2) / UDP(sport=6969,dport=69,len=72) / Raw(randbytes(64))
+    send_pkt = IP(dst=str(test.public_ipv6_xlate),src=str(test.public_ipv4),ttl=2,tos=0xbb) / UDP(sport=6969,dport=69,len=72) / Raw(randbytes(64))
     test.send_and_check(send_pkt,icmp4_val, "Hop Limit Exceeded in tayga (UDP)")
 
     # Hop Limit Exceeded in tayga (ICMP payload)
-    send_pkt = IP(dst=str(test.public_ipv6_xlate),src=str(test.public_ipv4),ttl=2) / ICMP(type=8,code=0,id=24,seq=71)
+    send_pkt = IP(dst=str(test.public_ipv6_xlate),src=str(test.public_ipv4),ttl=2,tos=0xbb) / ICMP(type=8,code=0,id=24,seq=71)
     test.send_and_check(send_pkt,icmp4_val, "Hop Limit Exceeded in tayga (ICMP Echo)")
 
     # Hop Limit Exceeded in tayga (ICMP error)
@@ -1275,7 +1373,7 @@ def sec_4_4():
 
     # Hop Limit Exceeded on fragments: only the first fragment may elicit
     # an ICMP error (RFC 1812 4.3.2.7)
-    send_pkt = IP(dst=str(test.public_ipv6_xlate),src=str(test.public_ipv4),ttl=2,proto=17,flags="MF",id=71) / Raw(randbytes(64))
+    send_pkt = IP(dst=str(test.public_ipv6_xlate),src=str(test.public_ipv4),ttl=2,proto=17,flags="MF",id=71,tos=0xbb) / Raw(randbytes(64))
     test.send_and_check(send_pkt,icmp4_val, "Hop Limit Exceeded in tayga (first fragment)")
     send_pkt = IP(dst=str(test.public_ipv6_xlate),src=str(test.public_ipv4),ttl=2,proto=17,flags="MF",frag=8,id=71) / Raw(randbytes(64))
     test.send_and_none(send_pkt, "Hop Limit Exceeded in tayga (middle fragment)")
@@ -1288,7 +1386,7 @@ def sec_4_4():
     expect_data = randbytes(1480)
     expect_type = 3
     expect_code = 4
-    send_pkt = IP(dst=str(test.public_ipv6_xlate),src=str(test.public_ipv4),flags="DF",len=1480+20,proto=16) / Raw(expect_data)
+    send_pkt = IP(dst=str(test.public_ipv6_xlate),src=str(test.public_ipv4),flags="DF",len=1480+20,proto=16,tos=0xbb) / Raw(expect_data)
     test.send_and_check(send_pkt,icmp4_val, "Frag Required and DF Bit Set")
 
     # An unexpired source route must be discarded with ICMPv4
@@ -1298,17 +1396,30 @@ def sec_4_4():
     # LSRR: the kernel forwards this to Tayga unmodified,
     # with the whole route (pointer=4) still remaining
     expect_data = randbytes(128)
-    send_pkt = IP(dst=str(test.public_ipv6_xlate),src=str(test.public_ipv4),proto=16,options=IPOption_LSRR(routers=[str(test.icmp_router_ipv4)])) / Raw(expect_data)
+    send_pkt = IP(dst=str(test.public_ipv6_xlate),src=str(test.public_ipv4),proto=16,tos=0xbb,options=IPOption_LSRR(routers=[str(test.icmp_router_ipv4)])) / Raw(expect_data)
     test.send_and_check(send_pkt,icmp4_val, "Option Loose Source Route")
 
     # SSRR: the kernel rejects a strict route if the destination is not itself,
     # so address it to the kernel (tun0) with Tayga's destination as next hop.
     # The kernel consumes that hop, leaving one hop unexpired at Tayga
     expect_data = randbytes(128)
-    send_pkt = IP(dst=str(test.test_sys_ipv4),src=str(test.public_ipv4),proto=16,options=IPOption_SSRR(routers=[str(test.public_ipv6_xlate),str(test.icmp_router_ipv4)])) / Raw(expect_data)
+    send_pkt = IP(dst=str(test.test_sys_ipv4),src=str(test.public_ipv4),proto=16,tos=0xbb,options=IPOption_SSRR(routers=[str(test.public_ipv6_xlate),str(test.icmp_router_ipv4)])) / Raw(expect_data)
     test.send_and_check(send_pkt,icmp4_val, "Option Strict Source Route")
 
+    # Echo Request to tayga: the Echo Reply reflects the DSCP of the request,
+    # with the ECN bits zero
+    expect_type = 0
+    expect_code = 0
+    expect_id = 24
+    expect_seq = 72
+    expect_tc = 0xb8
+    send_pkt = IP(dst=str(test.tayga_ipv4),src=str(test.public_ipv4),tos=0xbb) / ICMP(type=8,code=0,id=24,seq=72)
+    test.send_and_check(send_pkt,icmp4_val, "Echo Request to tayga")
+    expect_id = -1
+    expect_seq = -1
 
+    # Translated (not generated) below: the outer TOS follows the copy rule
+    expect_tc = -1
 
     # Packets embedded in an ICMPv4 error. The outer message is a valid error which
     # translates normally (see sec_4_3), so translation proceeds to the inner packet.
@@ -1387,12 +1498,13 @@ def sec_4_4():
     test.reload()
 
     # Invalid Source Address (is private)
+    expect_tc = 0
     expect_data = randbytes(128)
     expect_type = 3
     expect_code = 10
     rt_d = router("42.69.0.1")
     rt_d.apply()
-    send_pkt = IP(dst="42.69.0.1",src=str(test.public_ipv4),len=128,proto=16) / Raw(expect_data)
+    send_pkt = IP(dst="42.69.0.1",src=str(test.public_ipv4),len=128,proto=16,tos=0xbb) / Raw(expect_data)
     test.send_and_check(send_pkt,icmp4_val, "Invalid SA")
     rt_d.remove()
 
@@ -1407,6 +1519,7 @@ def sec_4_4():
 
     rt.remove()
 
+    expect_tc = -1
     test.section("ICMPv4 Generation Cases (RFC 7915 4.4)")
 #############################################
 # Transport-Layer Header (RFC 7915 4.5)
@@ -1701,6 +1814,81 @@ def sec_5_1():
     # Illegal Addresses are covered by addressing test suite
 
     test.section("IPv6 to IPv4 Translation (RFC 7915 5.1)")
+
+    # DiffServ (RFC 7915 5.1), for fixed DSCP values
+    # (copy in the default config is checked by all cases above)
+    for dscp in [0, 46]:
+        sec_5_1_diffserv(dscp)
+
+#############################################
+# IPv6 -> IPv4 DiffServ (RFC 7915 5.1)
+#
+# With diffserv-6to4 set to a value, the DSCP of translated packets is set
+# to that value and the ECN bits are copied. This applies to the outer and
+# inner headers of ICMP errors as well.
+#############################################
+def sec_5_1_diffserv(dscp):
+    global expect_sa
+    global expect_da
+    global expect_sa2
+    global expect_da2
+    global expect_data
+    global expect_ref
+    global expect_len
+    global expect_proto
+    global expect_class
+    global expect_type
+    global expect_code
+    global expect_id
+    global expect_seq
+    global expect_ptr
+    global expect_mtu
+    global expect_tc
+    global expect_dscp
+    test.tayga_conf.default()
+    test.tayga_conf.diffserv_6to4 = dscp
+    test.reload()
+    expect_dscp = dscp
+    expect_len = -1
+    expect_proto = None
+    expect_sa = test.public_ipv6_xlate
+    expect_da = test.public_ipv4
+
+    # Data packets: DSCP only, ECN only (CE), both (AF11 + ECT(1))
+    for tc, name in [(0xb8, "DSCP"), (0x03, "ECN"), (0x29, "DSCP and ECN")]:
+        expect_ref = IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6),nh=16,plen=128,tc=tc) / Raw(randbytes(128))
+        test.send_and_check(expect_ref,ip_val, "DiffServ "+name)
+    expect_ref = None
+
+    # ICMPv6 Echo Request passing through tayga
+    expect_type = 8
+    expect_code = 0
+    expect_id = 31
+    expect_seq = 7
+    expect_ptr = -1
+    expect_mtu = -1
+    expect_tc = xlate_tc(0xbb)
+    send_pkt = IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6),tc=0xbb) / ICMPv6EchoRequest(id=31,seq=7)
+    test.send_and_check(send_pkt,icmp4_val, "DiffServ ICMP Echo")
+    expect_id = -1
+    expect_seq = -1
+
+    # ICMPv6 error: outer and inner headers both use the configured DSCP
+    expect_type = 3
+    expect_code = 1
+    expect_sa2 = test.public_ipv4
+    expect_da2 = test.public_ipv6_xlate
+    expect_tc = xlate_tc(0xb9)
+    expect_data = randbytes(128)
+    expect_ref = IPv6(dst=str(test.public_ipv6),src=str(test.public_ipv4_xlate),nh=16,plen=128,tc=0x2a) / Raw(expect_data)
+    send_pkt = IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6),tc=0xb9) / ICMPv6DestUnreach(code=3) / expect_ref
+    test.send_and_check(send_pkt,ip_nest_val, "DiffServ ICMP Error")
+
+    expect_tc = -1
+    expect_dscp = -1
+    expect_ref = None
+    test.section("IPv6 -> IPv4 DiffServ "+str(dscp)+" (RFC 7915 5.1)")
+
 #############################################
 # ICMPv6 to ICMPv4 Translation (RFC 7915 5.2)
 #############################################
@@ -2099,6 +2287,7 @@ def sec_5_4():
     global expect_type
     global expect_code
     global expect_class
+    global expect_tc
     global test
     expect_sa = test.public_ipv6_xlate
     expect_da = test.public_ipv6
@@ -2112,16 +2301,20 @@ def sec_5_4():
     test.tayga_conf.default()
     test.reload()
 
+    # ICMPv6 errors generated by tayga always have a Traffic Class of zero,
+    # even when the packet in error is marked (tc=0xbb, EF + CE)
+    expect_tc = 0
+
     # Hop Limit Exceeded In tayga (UDP)
     expect_class = ICMPv6TimeExceeded()
     expect_sa = test.tayga_ipv6
     expect_type = 3
     expect_code = 0
-    send_pkt = IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6),hlim=2) / UDP(sport=6969,dport=69,len=72) / Raw(randbytes(64))
+    send_pkt = IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6),hlim=2,tc=0xbb) / UDP(sport=6969,dport=69,len=72) / Raw(randbytes(64))
     test.send_and_check(send_pkt,icmp6_val, "Hop Limit Exceeded in tayga (UDP)")
    
     # Hop Limit Exceeded In tayga (ICMP)
-    send_pkt = IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6),hlim=2) / ICMPv6EchoRequest(id=42,seq=89)
+    send_pkt = IPv6(dst=str(test.public_ipv4_xlate),src=str(test.public_ipv6),hlim=2,tc=0xbb) / ICMPv6EchoRequest(id=42,seq=89)
     test.send_and_check(send_pkt,icmp6_val, "Hop Limit Exceeded in tayga (ICMP)")
    
     # Hop Limit Exceeded In tayga (ICMP Error)
@@ -2138,8 +2331,24 @@ def sec_5_4():
     expect_class = ICMPv6ParamProblem()
     expect_type = 4
     expect_code = 1
-    send_pkt = IPv6(dst=str(test.tayga_ipv6),src=str(test.public_ipv6),nh=16,plen=128) / Raw(randbytes(128))
+    send_pkt = IPv6(dst=str(test.tayga_ipv6),src=str(test.public_ipv6),nh=16,plen=128,tc=0xbb) / Raw(randbytes(128))
     test.send_and_check(send_pkt,icmp6_val, "Proto Unreach")
+
+    # Echo Request to tayga: the Echo Reply reflects the DSCP of the request,
+    # with the ECN bits zero
+    expect_class = ICMPv6EchoReply()
+    expect_type = 129
+    expect_code = 0
+    expect_id = 42
+    expect_seq = 90
+    expect_tc = 0xb8
+    send_pkt = IPv6(dst=str(test.tayga_ipv6),src=str(test.public_ipv6),tc=0xbb) / ICMPv6EchoRequest(id=42,seq=90)
+    test.send_and_check(send_pkt,icmp6_val, "Echo Request to tayga")
+    expect_id = -1
+    expect_seq = -1
+
+    # Translated (not generated) below: the outer Traffic Class follows the copy rule
+    expect_tc = -1
 
 
     # Packets embedded in an ICMPv6 error. The outer message is a valid error which
@@ -2244,6 +2453,7 @@ def sec_5_4():
     expect_id = -1
     expect_seq = -1
 
+    expect_tc = -1
     test.section("ICMPv6 Generation (RFC 7915 5.4)")
 #############################################
 # Transport-Layer Header (RFC 7915 5.5)
@@ -2421,4 +2631,4 @@ time.sleep(1)
 
 test.cleanup()
 #Print test report (expected pass/fail count)
-test.report(348,1)
+test.report(390,1)

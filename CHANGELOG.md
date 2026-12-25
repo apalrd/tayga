@@ -18,6 +18,11 @@ The format of this file is based on [Keep a Changelog][keepachangelog].
   IPv4 source address of translated ICMPv6 errors whose IPv6 source
   cannot be mapped to IPv4, such as errors from IPv6-only routers. Previously, Tayga would use 
   it's own address `ipv4-addr`. 
+- Added the options `diffserv-4to6 copy|0-63` and `diffserv-6to4 copy|0-63`.
+  When set to a value, translation in that direction sets the DSCP of the
+  IPv4 TOS / IPv6 Traffic Class to that value, as allowed by RFC7915. The
+  ECN bits are always copied. The default, `copy`, retains the previous
+  behavior.
 
 ### Changed
 
@@ -26,6 +31,8 @@ The format of this file is based on [Keep a Changelog][keepachangelog].
   draft-ietf-v6ops-icmpext-xlat-v6only-source. Previously Tayga used
   its own `ipv4-addr`. Set `icmp-unmapped-src self` to keep the old
   behavior.
+- ICMP Echo Replies sent by Tayga now reflect only the DSCP of the Echo
+  Request, with the ECN bits set to zero.
 
 ## [0.9.7] - 2026-12-23
 

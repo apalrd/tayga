@@ -217,7 +217,7 @@ static uint16_t convert_cksum(struct ip6_hdr *ip6, struct ip *ip4)
 	return sum;
 }
 
-static void host_send_icmp4(uint8_t tos, struct in_addr *src,
+static void host_send_icmp4(uint8_t ds, struct in_addr *src,
 		struct in_addr *dest, struct icmp6_hdr *icmp,
 		uint8_t *data, uint32_t data_len)
 {
@@ -227,7 +227,7 @@ static void host_send_icmp4(uint8_t tos, struct in_addr *src,
 	TUN_SET_PROTO(&header.pi,  ETH_P_IP);
 	header.ip4.ip_v = IPVERSION;
 	header.ip4.ip_hl = sizeof(header.ip4)/4;
-	header.ip4.ip_tos = tos;
+	header.ip4.ip_tos = ds & IPTOS_DSCP_MASK;
 	header.ip4.ip_len = htons(sizeof(header.ip4) + sizeof(header.icmp) +
 				data_len);
 	header.ip4.ip_id = 0;
@@ -296,10 +296,21 @@ static void host_handle_icmp4(struct pkt *p)
 }
 
 
+/* Translate the TOS / Traffic Class octet (RFC 7915-bis 3.1, 4.1): the DSCP
+ * is copied or set to the configured value, and ECN is always copied */
+static inline uint8_t xlate_tc(uint8_t tc, int diffserv)
+{
+	if (diffserv == DIFFSERV_COPY)
+		return tc;
+	return (uint8_t)(diffserv << 2) | (tc & IPTOS_ECN_MASK);
+}
+
 static void xlate_header_4to6(struct pkt *p, struct ip6_hdr *ip6,
 		int payload_length)
 {
-	ip6->ip6_flow = htonl((0x6 << 28) | (p->ip4->ip_tos << 20));
+	uint32_t tc = xlate_tc(p->ip4->ip_tos, gcfg.diffserv_4to6);
+
+	ip6->ip6_flow = htonl((0x6 << 28) | (tc << 20));
 	ip6->ip6_plen = htons(payload_length);
 	ip6->ip6_nxt = p->data_proto == IPPROTO_ICMP ? IPPROTO_ICMPV6 : p->data_proto;
 	ip6->ip6_hlim = p->ip4->ip_ttl;
@@ -922,7 +933,7 @@ void handle_ip4(struct pkt *p)
 	}
 }
 
-static void host_send_icmp6(uint8_t tc, struct in6_addr *src,
+static void host_send_icmp6(uint8_t ds, struct in6_addr *src,
 		struct in6_addr *dest, struct icmp6_hdr *icmp,
 		uint8_t *data, uint32_t data_len)
 {
@@ -930,7 +941,7 @@ static void host_send_icmp6(uint8_t tc, struct in6_addr *src,
 	struct iovec iov[2];
 
 	TUN_SET_PROTO(&header.pi,  ETH_P_IPV6);
-	header.ip6.ip6_flow = htonl((0x6 << 28) | (tc << 20));
+	header.ip6.ip6_flow = htonl((0x6 << 28) | ((uint32_t)(ds & IPTOS_DSCP_MASK) << 20));
 	header.ip6.ip6_plen = htons(sizeof(header.icmp) + data_len);
 	header.ip6.ip6_nxt = IPPROTO_ICMPV6;
 	header.ip6.ip6_hlim = IPDEFTTL;
@@ -999,7 +1010,7 @@ static void xlate_header_6to4(struct pkt *p, struct ip *ip4,
 {
 	ip4->ip_v = IPVERSION;
 	ip4->ip_hl = sizeof(struct ip) / 4;
-	ip4->ip_tos = (ntohl(p->ip6->ip6_flow) >> 20) & 0xff;
+	ip4->ip_tos = xlate_tc((ntohl(p->ip6->ip6_flow) >> 20) & 0xff, gcfg.diffserv_6to4);
 	ip4->ip_len = htons(sizeof(struct ip) + payload_length);
 	/* Have an IPv6 fragment header, translate to a v4 fragment */
 	if (p->ip6_frag) {

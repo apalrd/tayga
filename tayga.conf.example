@@ -148,6 +148,26 @@ dynamic-pool 192.168.255.0/24
 
 
 #
+# DiffServ (DSCP)
+#
+# By default, the DSCP (upper six bits of the IPv4 TOS / IPv6 Traffic Class)
+# is copied from the original packet. Optionally, set the DSCP of every
+# translated packet to a fixed value, separately for each direction, e.g.
+# 0 to clear markings at an administrative boundary. This also applies to
+# the inner headers of translated ICMP errors.
+# The ECN bits are always copied.
+#
+# Valid values:
+#   copy
+#   0-63     (decimal DSCP value)
+#
+# Default value: copy
+#
+#diffserv-4to6 copy
+#diffserv-6to4 copy
+
+
+#
 # Logging packet errors and events
 #
 # List each option you would like to log with a space

@@ -97,6 +97,8 @@ void test_config_compare(void) {
     expectl(gcfg.log_opts, tcfg.log_opts, "log_opts");
     expectl(gcfg.udp_cksum_mode, tcfg.udp_cksum_mode, "udp_cksum_mode");
     expectl(gcfg.flow_label_mode, tcfg.flow_label_mode, "flow_label_mode");
+    expectl(gcfg.diffserv_4to6, tcfg.diffserv_4to6, "diffserv_4to6");
+    expectl(gcfg.diffserv_6to4, tcfg.diffserv_6to4, "diffserv_6to4");
     expectl(gcfg.tun_up, tcfg.tun_up, "tun_up");
 
     /* Pointers in gcfg which are not touched by conffile.c */
@@ -264,6 +266,8 @@ void test_config_init(void) {
     tcfg.wkpf_strict = 1;
     tcfg.workers = -1;
     tcfg.tun_up = 0;
+    tcfg.diffserv_4to6 = DIFFSERV_COPY;
+    tcfg.diffserv_6to4 = DIFFSERV_COPY;
 
     /* Make sure config is the size we expect
      * This ensures the test has been updated for new variables
@@ -272,7 +276,7 @@ void test_config_init(void) {
      */
 #if defined(__amd64__) && defined(__linux__)
     if(!print_fail_only) printf("TEST CASE: config struct size\n");
-    expectl(sizeof(struct config),2200,"sizeof");
+    expectl(sizeof(struct config),2208,"sizeof");
 #endif
 
     /* Compare to our initialized tcfg */
@@ -653,6 +657,84 @@ void test_config_read(void) {
             tcfg.flow_label_mode = fl_cases[i].mode;
             test_config_compare();
             tcfg.flow_label_mode = FLOW_LABEL_NONE;
+            test_reset();
+        }
+    }
+
+    /* Test Case - diffserv invalid values */
+    {
+        static const char *ds_invalid[] = {
+            "diffserv-4to6 64\n",
+            "diffserv-6to4 64\n",
+            "diffserv-4to6 -1\n",
+            "diffserv-6to4 +5\n",
+            "diffserv-4to6 0x2e\n",
+            "diffserv-6to4 46a\n",
+            "diffserv-4to6 99999999999999999999\n",
+            "diffserv-6to4 cpy\n",
+            "diffserv-4to6 copyy\n",
+            "diffserv-6to4 \"\"\n",
+        };
+        for (size_t i = 0; i < sizeof(ds_invalid) / sizeof(ds_invalid[0]); i++) {
+            if(!print_fail_only) printf("TEST CASE: diffserv invalid %zu\n", i);
+            fd = fopen(conffile,"w");
+            expect((long)fd,"fopen");
+            if(!fd) return;
+            fwrite(ds_invalid[i],strlen(ds_invalid[i]),1,fd);
+            fclose(fd);
+
+            config_init();
+            expect(config_read(conffile),"Failed");
+            test_reset();
+        }
+    }
+
+    /* Test Case - diffserv missing argument */
+    if(!print_fail_only) printf("TEST CASE: diffserv missing argument\n");
+    fd = fopen(conffile,"w");
+    expect((long)fd,"fopen");
+    if(!fd) return;
+    testcase = "diffserv-4to6\n";
+    fwrite(testcase,strlen(testcase),1,fd);
+    fclose(fd);
+
+    config_init();
+    expect(config_read(conffile),"Failed");
+    test_reset();
+
+    /* Test Case - diffserv valid values (and case insensitive copy) */
+    {
+        static const struct {
+            const char *conf;
+            int ds_4to6;
+            int ds_6to4;
+        } ds_cases[] = {
+            { "diffserv-4to6 copy\n", DIFFSERV_COPY, DIFFSERV_COPY },
+            { "diffserv-6to4 COPY\n", DIFFSERV_COPY, DIFFSERV_COPY },
+            { "diffserv-4to6 0\n", 0, DIFFSERV_COPY },
+            { "diffserv-6to4 0\n", DIFFSERV_COPY, 0 },
+            { "diffserv-4to6 46\n", 46, DIFFSERV_COPY },
+            { "diffserv-6to4 63\n", DIFFSERV_COPY, 63 },
+            { "diffserv-4to6 046\n", 46, DIFFSERV_COPY },
+            { "diffserv-4to6 8\ndiffserv-6to4 10\n", 8, 10 },
+            { "diffserv-4to6 46\ndiffserv-4to6 Copy\n", DIFFSERV_COPY, DIFFSERV_COPY },
+        };
+        for (size_t i = 0; i < sizeof(ds_cases) / sizeof(ds_cases[0]); i++) {
+            if(!print_fail_only) printf("TEST CASE: diffserv %zu\n", i);
+            fd = fopen(conffile,"w");
+            expect((long)fd,"fopen");
+            if(!fd) return;
+            fwrite(ds_cases[i].conf,strlen(ds_cases[i].conf),1,fd);
+            fclose(fd);
+
+            config_init();
+            expect(!config_read(conffile),"Passed");
+            tcfg.wkpf_strict = 1;
+            tcfg.diffserv_4to6 = ds_cases[i].ds_4to6;
+            tcfg.diffserv_6to4 = ds_cases[i].ds_6to4;
+            test_config_compare();
+            tcfg.diffserv_4to6 = DIFFSERV_COPY;
+            tcfg.diffserv_6to4 = DIFFSERV_COPY;
             test_reset();
         }
     }
@@ -1350,6 +1432,8 @@ void test_config_read(void) {
         "map 192.168.6.0/24 2001:db8:1:4445::/120\n"
         "udp-cksum-mode drop\n"
         "flow-label 3tuple\n"
+        "diffserv-4to6 0\n"
+        "diffserv-6to4 46\n"
         "log drop reject icmp self dyn \n"
         "offlink-mtu 1492\n"
 #if MAX_WORKERS > 0
@@ -1379,6 +1463,8 @@ void test_config_read(void) {
     tcfg.local_addr6.s6_addr32[3] = htonl(0x00000002);
     tcfg.ipv6_offlink_mtu = 1492;
     tcfg.flow_label_mode = FLOW_LABEL_3TUPLE;
+    tcfg.diffserv_4to6 = 0;
+    tcfg.diffserv_6to4 = 46;
 #if MAX_WORKERS > 0
     tcfg.workers = 7;
 #else
