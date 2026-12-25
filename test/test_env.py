@@ -131,6 +131,7 @@ class confgen:
         self.log = "drop reject icmp self"
         self.offlink_mtu = 0
         self.udp_cksum_mode = None
+        self.icmp_unmapped_src = None
         self.map_file_entries = []
         self.map_file_path = "test/tayga.map"
         self.map_file_created = False
@@ -141,6 +142,8 @@ class confgen:
             conf_file.write("ipv4-addr "+self.ipv4_addr+"\n")
             if self.ipv6_addr is not None:
                 conf_file.write("ipv6-addr "+self.ipv6_addr+"\n")
+            if self.icmp_unmapped_src is not None:
+                conf_file.write("icmp-unmapped-src "+self.icmp_unmapped_src+"\n")
             conf_file.write("prefix "+self.prefix+"\n")
             if self.wkpf_strict:
                 conf_file.write("wkpf-strict yes\n")

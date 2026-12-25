@@ -139,6 +139,39 @@ static int config_ipv4_addr(int ln, int arg_count, char **args)
 	return ERROR_NONE;
 }
 
+static int config_icmp_unmapped_src(int ln, int arg_count, char **args)
+{
+	//arg_count unused
+	(void)arg_count;
+
+	if (gcfg.icmp_unmapped_src.s_addr) {
+		slog(LOG_CRIT, "Error: duplicate icmp-unmapped-src directive on "
+				"line %d\n", ln);
+		return ERROR_REJECT;
+	}
+	/* 'self' is resolved to ipv4-addr in config_validate */
+	if (!strcasecmp(args[0], "self")) {
+		gcfg.icmp_unmapped_src.s_addr = ICMP_UNMAPPED_SRC_SELF;
+		return ERROR_NONE;
+	}
+	if (!inet_pton(AF_INET, args[0], &gcfg.icmp_unmapped_src)) {
+		slog(LOG_CRIT, "Expected an IPv4 address or 'self' but found "
+				"\"%s\" on line %d\n", args[0], ln);
+		return ERROR_REJECT;
+	}
+	/* Also rejects 255.255.255.255, the magic value for 'self' */
+	int ret = validate_ip4_addr(&gcfg.icmp_unmapped_src);
+	if (ret == ERROR_LOCAL) {
+		slog(LOG_WARNING, "Using link local address %s in "
+			"icmp-unmapped-src directive, use with caution\n", args[0]);
+	} else if (ret < 0) {
+		slog(LOG_CRIT, "Cannot use reserved address %s in "
+				"icmp-unmapped-src directive, aborting...\n", args[0]);
+		return ERROR_REJECT;
+	}
+	return ERROR_NONE;
+}
+
 static int config_ipv6_addr(int ln, int arg_count, char **args)
 {
 	//arg_count unused
@@ -763,23 +796,24 @@ struct {
 	/* Required args (more are allowed) */
 	int need_args;
 } config_directives[] = {
-	{ "ipv4-addr", 		config_ipv4_addr, 		1 },
-	{ "ipv6-addr", 		config_ipv6_addr, 		1 },
-	{ "prefix", 		config_prefix, 			1 },
-	{ "wkpf-strict", 	config_wkpf_strict, 	1 },
-	{ "udp-cksum-mode", config_udp_cksum_mode, 	1 },
-	{ "tun-up", 		config_tun_up, 			1 },
-	{ "tun-ip", 		config_tun_ip, 			1 },
-	{ "tun-route", 		config_tun_route, 		1 },
-	{ "tun-device", 	config_tun_device, 		1 },
-	{ "map", 			config_map, 			2 },
-	{ "dynamic-pool", 	config_dynamic_pool,	1 },
-	{ "data-dir", 		config_data_dir, 		1 },
-	{ "map-file", 		config_map_file, 		1 },
-	{ "strict-frag-hdr",config_strict_fh, 		1 },
-	{ "log"	,			config_log, 		   -1 },
-	{ "offlink-mtu"	,  	config_offlink_mtu,		1 },
-	{ "workers"	,  		config_workers,			1 },
+	{ "ipv4-addr", 			config_ipv4_addr, 		  1 },
+	{ "ipv6-addr", 			config_ipv6_addr, 		  1 },
+	{ "icmp-unmapped-src",	config_icmp_unmapped_src, 1 },
+	{ "prefix", 			config_prefix, 			  1 },
+	{ "wkpf-strict", 		config_wkpf_strict, 	  1 },
+	{ "udp-cksum-mode", 	config_udp_cksum_mode, 	  1 },
+	{ "tun-up", 			config_tun_up, 			  1 },
+	{ "tun-ip", 			config_tun_ip, 			  1 },
+	{ "tun-route", 			config_tun_route, 		  1 },
+	{ "tun-device", 		config_tun_device, 		  1 },
+	{ "map", 				config_map, 			  2 },
+	{ "dynamic-pool", 		config_dynamic_pool,	  1 },
+	{ "data-dir", 			config_data_dir, 		  1 },
+	{ "map-file", 			config_map_file, 		  1 },
+	{ "strict-frag-hdr",	config_strict_fh, 		  1 },
+	{ "log"	,				config_log, 		     -1 },
+	{ "offlink-mtu"	,  		config_offlink_mtu,		  1 },
+	{ "workers"	,  			config_workers,			  1 },
 	{ NULL, NULL, 0 }
 };
 
@@ -943,6 +977,12 @@ int config_validate(void)
 		free(m);
 		return ERROR_REJECT;
 	}
+
+	/* icmp-unmapped-src: default if unset, resolve 'self' to ipv4-addr */
+	if (!gcfg.icmp_unmapped_src.s_addr)
+		gcfg.icmp_unmapped_src.s_addr = ICMP_UNMAPPED_SRC_DEFAULT;
+	else if (gcfg.icmp_unmapped_src.s_addr == ICMP_UNMAPPED_SRC_SELF)
+		gcfg.icmp_unmapped_src = gcfg.local_addr4;
 
 	/* ipv6-addr is configured and is within the well known prefix */
 	if (gcfg.local_addr6.s6_addr32[0] == WKPF &&
