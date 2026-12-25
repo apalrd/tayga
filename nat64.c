@@ -305,6 +305,46 @@ static void xlate_header_4to6(struct pkt *p, struct ip6_hdr *ip6,
 	ip6->ip6_hlim = p->ip4->ip_ttl;
 }
 
+/* Overwrite the 20-bit flow label, keeping version and traffic class.
+ * A hash result of zero is replaced so that the label is never zero. */
+static void set_flow_label(struct ip6_hdr *ip6, uint32_t hash)
+{
+	uint32_t fl = hash & 0xfffff;
+
+	if (!fl)
+		fl = 67; //lol
+	ip6->ip6_flow = (ip6->ip6_flow & htonl(0xfff00000)) | htonl(fl);
+}
+
+/* Start a flow hash from the IPv4 3-tuple and write the 3-tuple flow label.
+ * The state is left unfinalized so flow_label_5tuple can extend it. */
+static void flow_label_3tuple(const struct ip *ip4, struct ip6_hdr *ip6,
+		struct addr_hash_state *fl)
+{
+	addr_hash_init(fl);
+	addr_hash(fl, ntohl(ip4->ip_src.s_addr));
+	addr_hash(fl, ntohl(ip4->ip_dst.s_addr));
+	addr_hash(fl, ip4->ip_p);
+	set_flow_label(ip6, addr_hash_final(fl));
+}
+
+/* Extend a 3-tuple flow hash with the ports (or ICMP identifier) and
+ * overwrite the flow label with the 5-tuple result. */
+static void flow_label_5tuple(struct addr_hash_state *fl, struct ip6_hdr *ip6,
+		uint32_t ports)
+{
+	addr_hash(fl, ports);
+	set_flow_label(ip6, addr_hash_final(fl));
+}
+
+/* Source and destination ports of a TCP/UDP header, as one 32-bit word.
+ * The caller has checked that at least 4 bytes are present. */
+static uint32_t get_ports(const uint8_t *d)
+{
+	return ((uint32_t)d[0] << 24) | ((uint32_t)d[1] << 16) |
+		((uint32_t)d[2] << 8) | d[3];
+}
+
 /* The caller has checked that the UDP header is present. */
 static int calc_udp_checksum_4to6(struct pkt *p, struct ip6_hdr *ip6, int em)
 {
@@ -337,6 +377,16 @@ static int xlate_payload_4to6(struct pkt *p, struct ip6_hdr *ip6, int em)
 {
 	uint16_t *tck;
 	uint16_t cksum;
+	struct addr_hash_state fl;
+	int fl5 = 0;
+
+	/* Flow label: always the 3-tuple first. Extend to the 5-tuple below only
+	 * for unfragmented packets, so every fragment gets the same label. */
+	if (gcfg.flow_label_mode != FLOW_LABEL_NONE) {
+		flow_label_3tuple(p->ip4, ip6, &fl);
+		fl5 = gcfg.flow_label_mode == FLOW_LABEL_5TUPLE &&
+			!(p->ip4->ip_off & htons(IP_MF | IP_OFFMASK));
+	}
 
 	/* Do not adjust fragment packets */
 	if (p->ip4->ip_off & htons(IP_OFFMASK))
@@ -345,6 +395,9 @@ static int xlate_payload_4to6(struct pkt *p, struct ip6_hdr *ip6, int em)
 	switch (p->data_proto) {
 	/* ICMPv4 */
 	case IPPROTO_ICMP:
+		/* parse_ip4 has checked the ICMP header is present */
+		if (fl5)
+			flow_label_5tuple(&fl, ip6, ntohs(p->icmp->icmp6_id));
 		cksum = ip6_checksum(ip6, htons(p->ip4->ip_len) -
 						p->header_len, IPPROTO_ICMPV6);
 		cksum = ones_add(p->icmp->icmp6_cksum, cksum);
@@ -362,6 +415,8 @@ static int xlate_payload_4to6(struct pkt *p, struct ip6_hdr *ip6, int em)
 			if (!em) log_pkt4(LOG_OPT_DROP,p,"Insufficient payload length for UDP Header");
 			return ERROR_DROP;
 		}
+		if (fl5)
+			flow_label_5tuple(&fl, ip6, get_ports(p->data));
 		tck = (uint16_t *)(p->data + 6);
 		if (!*tck) {
 			/* UDP packet has no checksum, how do we deal? */
@@ -381,6 +436,9 @@ static int xlate_payload_4to6(struct pkt *p, struct ip6_hdr *ip6, int em)
 		break;
 	/* TCP */
 	case IPPROTO_TCP:
+		/* Before the length check: an em packet may quote only 8 bytes */
+		if (fl5 && p->data_len >= 4)
+			flow_label_5tuple(&fl, ip6, get_ports(p->data));
 		if (p->data_len < 20) {
 			/* For em packets, do not drop, ignore checksum adjustment */
 			if(em) return ERROR_NONE;
@@ -806,6 +864,16 @@ static void xlate_4to6_icmp_error(struct pkt *p)
 	xlate_header_4to6(p, &header.ip6,
 		sizeof(header.icmp) + sizeof(header.ip6_em) + p_em.data_len);
 	--header.ip6.ip6_hlim;
+
+	/* Flow label of the outer ICMP error (the inner header's label was set
+	 * by xlate_payload_4to6 above) */
+	if (gcfg.flow_label_mode != FLOW_LABEL_NONE) {
+		struct addr_hash_state fl;
+
+		flow_label_3tuple(p->ip4, &header.ip6, &fl);
+		if (gcfg.flow_label_mode == FLOW_LABEL_5TUPLE)
+			flow_label_5tuple(&fl, &header.ip6, ntohs(p->icmp->icmp6_id));
+	}
 
 	header.icmp.icmp6_cksum = 0;
 	header.icmp.icmp6_cksum = ones_add(ip6_checksum(&header.ip6,

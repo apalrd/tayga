@@ -130,6 +130,24 @@ dynamic-pool 192.168.255.0/24
 
 
 #
+# IPv6 Flow Label
+#
+# By default, the IPv6 Flow Label of translated packets is zero.
+# Optionally, set it to a keyed hash of the IPv4 packet (RFC 6437).
+# 5tuple also hashes the TCP/UDP ports or ICMP identifier, except for
+# fragmented packets, which always use the 3-tuple.
+#
+# Valid values:
+#   none
+#   3tuple   (source address, destination address, protocol)
+#   5tuple   (3tuple plus ports / ICMP identifier)
+#
+# Default value: none
+#
+#flow-label none
+
+
+#
 # Logging packet errors and events
 #
 # List each option you would like to log with a space

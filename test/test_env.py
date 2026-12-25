@@ -131,6 +131,7 @@ class confgen:
         self.log = "drop reject icmp self"
         self.offlink_mtu = 0
         self.udp_cksum_mode = None
+        self.flow_label = None
         self.icmp_unmapped_src = None
         self.map_file_entries = []
         self.map_file_path = "test/tayga.map"
@@ -168,6 +169,8 @@ class confgen:
                 conf_file.write("offlink-mtu "+str(self.offlink_mtu)+"\n")
             if self.udp_cksum_mode is not None:
                 conf_file.write("udp-cksum-mode "+self.udp_cksum_mode+"\n")
+            if self.flow_label is not None:
+                conf_file.write("flow-label "+self.flow_label+"\n")
 
 
 

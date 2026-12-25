@@ -187,6 +187,66 @@ static uint32_t hash_ip6(const struct in6_addr *addr6)
 	return h >> (32 - gcfg.hash_bits);
 }
 
+/*
+ * HalfSipHash-1-3, used to compute the IPv6 flow label (RFC 6437).
+ *
+ * The message is absorbed one 32-bit word at a time, so a partial result can
+ * be kept and extended later (e.g. the 3-tuple, then the ports). Each word is
+ * treated as its little-endian byte encoding, so the result equals the
+ * reference halfsiphash() with cROUNDS=1, dROUNDS=3, 4-byte output over
+ * those bytes. Keyed by gcfg.rand[4] and gcfg.rand[5].
+ */
+#define HSIP_ROTL(x, b) (uint32_t)(((x) << (b)) | ((x) >> (32 - (b))))
+#define HSIP_ROUND(v) do { \
+	v[0] += v[1]; v[1] = HSIP_ROTL(v[1], 5);  v[1] ^= v[0]; v[0] = HSIP_ROTL(v[0], 16); \
+	v[2] += v[3]; v[3] = HSIP_ROTL(v[3], 8);  v[3] ^= v[2]; \
+	v[0] += v[3]; v[3] = HSIP_ROTL(v[3], 7);  v[3] ^= v[0]; \
+	v[2] += v[1]; v[1] = HSIP_ROTL(v[1], 13); v[1] ^= v[2]; v[2] = HSIP_ROTL(v[2], 16); \
+} while (0)
+
+/**
+ * @brief Initialize a flow hash state with the global key
+ */
+void addr_hash_init(struct addr_hash_state *s)
+{
+	s->v[0] = gcfg.rand[4];
+	s->v[1] = gcfg.rand[5];
+	s->v[2] = UINT32_C(0x6c796765) ^ gcfg.rand[4];
+	s->v[3] = UINT32_C(0x74656462) ^ gcfg.rand[5];
+	s->len = 0;
+}
+
+/**
+ * @brief Absorb one 32-bit word into a flow hash state (1 compression round)
+ */
+void addr_hash(struct addr_hash_state *s, uint32_t m)
+{
+	s->v[3] ^= m;
+	HSIP_ROUND(s->v);
+	s->v[0] ^= m;
+	s->len += 4;
+}
+
+/**
+ * @brief Finalize a flow hash (3 finalization rounds), returning 32 bits
+ *
+ * The state is not modified, so it may be extended and finalized again.
+ */
+uint32_t addr_hash_final(const struct addr_hash_state *s)
+{
+	uint32_t v[4] = { s->v[0], s->v[1], s->v[2], s->v[3] };
+	uint32_t b = s->len << 24;
+
+	v[3] ^= b;
+	HSIP_ROUND(v);
+	v[0] ^= b;
+	v[2] ^= 0xff;
+	HSIP_ROUND(v);
+	HSIP_ROUND(v);
+	HSIP_ROUND(v);
+	return v[1] ^ v[3];
+}
+
 static void add_to_hash_table(struct cache_entry *c, uint32_t hash4,
 		uint32_t hash6)
 {

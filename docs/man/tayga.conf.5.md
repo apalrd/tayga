@@ -189,6 +189,18 @@ each directive may appear in tayga.conf.
     already carries a checksum, Tayga adjusts it during translation.
     Enable **log drop** to record dropped packets.
 
+**flow-label** *none|3tuple|5tuple*
+:   Setting of the IPv6 Flow Label when translating IPv4 to IPv6.
+    By default **\[none\]**, the Flow Label is zero. Otherwise, Tayga sets
+    it to a keyed hash of the IPv4 packet, as allowed by RFC7915-bis and
+    RFC6437. The key is chosen randomly at startup.
+
+    *3tuple* - Hash the source address, destination address and protocol.
+
+    *5tuple* - Also hash the TCP or UDP ports, or the ICMP identifier.
+    Fragmented packets, and protocols other than TCP, UDP and ICMP, use the
+    3-tuple, so that every fragment of a packet has the same Flow Label.
+
 **log** *drop|reject|icmp|self|dyn*
 :   Configure logging of packets. By default, Tayga only logs errors
     within Tayga itself. To log errors in packet translation, list one
