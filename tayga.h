@@ -301,6 +301,19 @@ enum udp_cksum_mode {
 	UDP_CKSUM_FWD
 };
 
+/// Flow label options (IPv4 to IPv6)
+enum flow_label_mode {
+	FLOW_LABEL_NONE,	//Always zero
+	FLOW_LABEL_3TUPLE,	//Hash of src addr, dst addr, protocol
+	FLOW_LABEL_5TUPLE	//3-tuple plus ports / ICMP identifier
+};
+
+/// HalfSipHash-1-3 state, see addr_hash_init / addr_hash / addr_hash_final
+struct addr_hash_state {
+	uint32_t v[4];
+	uint32_t len; /* bytes absorbed so far */
+};
+
 /// Configuration structure
 struct config {
 	// Tunnel parameters
@@ -348,6 +361,7 @@ struct config {
 	int wkpf_strict;
 	int log_opts;
 	enum udp_cksum_mode udp_cksum_mode;	
+	enum flow_label_mode flow_label_mode;
 	enum {
 		LOG_TO_SYSLOG = 0,
 		LOG_TO_STDOUT = 1,
@@ -428,6 +442,9 @@ int append_to_prefix(struct in6_addr *addr6, const struct in_addr *addr4,
 		const struct in6_addr *prefix, int prefix_len);
 int map_ip4_to_ip6(struct in6_addr *addr6, const struct in_addr *addr4);
 int map_ip6_to_ip4(struct in_addr *addr4, const struct in6_addr *addr6, int dyn_alloc);
+void addr_hash_init(struct addr_hash_state *s);
+void addr_hash(struct addr_hash_state *s, uint32_t m);
+uint32_t addr_hash_final(const struct addr_hash_state *s);
 void addrmap_maint(void);
 int addrmap_reload(void);
 

@@ -6,6 +6,14 @@ The format of this file is based on [Keep a Changelog][keepachangelog].
 
 ## [Unreleased]
 
+### Added
+
+- Added the option `flow-label none|3tuple|5tuple`.
+  When enabled, IPv4 to IPv6 translation sets the IPv6 Flow Label to a
+  keyed hash (HalfSipHash-1-3) of the IPv4 header, and of the ports or
+  ICMP identifier for `5tuple`, as allowed by RFC7915-bis. The default,
+  `none`, retains the previous behavior.
+  
 ## [0.9.7] - 2026-12-23
 
 ### Added

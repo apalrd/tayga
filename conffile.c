@@ -264,6 +264,24 @@ static int config_udp_cksum_mode(int ln, int arg_count, char **args)
 	return ERROR_NONE;
 }
 
+static int config_flow_label(int ln, int arg_count, char **args)
+{
+	//arg_count unused
+	(void)arg_count;
+
+	if (!strcasecmp(args[0], "none")) {
+		gcfg.flow_label_mode = FLOW_LABEL_NONE;
+	} else if (!strcasecmp(args[0], "3tuple")) {
+		gcfg.flow_label_mode = FLOW_LABEL_3TUPLE;
+	} else if (!strcasecmp(args[0], "5tuple")) {
+		gcfg.flow_label_mode = FLOW_LABEL_5TUPLE;
+	} else {
+		slog(LOG_CRIT, "Error: invalid value for flow-label on line %d\n",ln);
+		return ERROR_REJECT;
+	}
+	return ERROR_NONE;
+}
+
 static int config_tun_up(int ln, int arg_count, char **args)
 {
 	//arg_count unused
@@ -768,6 +786,7 @@ struct {
 	{ "prefix", 		config_prefix, 			1 },
 	{ "wkpf-strict", 	config_wkpf_strict, 	1 },
 	{ "udp-cksum-mode", config_udp_cksum_mode, 	1 },
+	{ "flow-label", 	config_flow_label, 		1 },
 	{ "tun-up", 		config_tun_up, 			1 },
 	{ "tun-ip", 		config_tun_ip, 			1 },
 	{ "tun-route", 		config_tun_route, 		1 },
@@ -798,6 +817,7 @@ int config_init(void)
 	INIT_LIST_HEAD(&gcfg.cache_active);
 	gcfg.wkpf_strict = 1;
 	gcfg.udp_cksum_mode = UDP_CKSUM_DROP;
+	gcfg.flow_label_mode = FLOW_LABEL_NONE;
 	gcfg.workers = -1;
 	INIT_LIST_HEAD(&gcfg.tun_ip4_list);
 	INIT_LIST_HEAD(&gcfg.tun_ip6_list);

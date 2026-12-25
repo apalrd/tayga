@@ -95,6 +95,7 @@ void test_config_compare(void) {
     expectl(gcfg.wkpf_strict, tcfg.wkpf_strict, "wkpf_strict");
     expectl(gcfg.log_opts, tcfg.log_opts, "log_opts");
     expectl(gcfg.udp_cksum_mode, tcfg.udp_cksum_mode, "udp_cksum_mode");
+    expectl(gcfg.flow_label_mode, tcfg.flow_label_mode, "flow_label_mode");
     expectl(gcfg.tun_up, tcfg.tun_up, "tun_up");
 
     /* Pointers in gcfg which are not touched by conffile.c */
@@ -515,6 +516,49 @@ void test_config_read(void) {
     config_init();
     expect(config_read(conffile),"Failed");
     test_reset();
+
+    /* Test Case - flow label invalid */
+    if(!print_fail_only) printf("TEST CASE: flow label invalid\n");
+    fd = fopen(conffile,"w");
+    expect((long)fd,"fopen");
+    if(!fd) return;
+    testcase = "flow-label 4tuple\n";
+    fwrite(testcase,strlen(testcase),1,fd);
+    fclose(fd);
+
+    config_init();
+    expect(config_read(conffile),"Failed");
+    test_reset();
+
+    /* Test Case - flow label valid values (and case insensitive) */
+    {
+        static const struct {
+            const char *conf;
+            enum flow_label_mode mode;
+        } fl_cases[] = {
+            { "flow-label none\n",   FLOW_LABEL_NONE },
+            { "flow-label 3tuple\n", FLOW_LABEL_3TUPLE },
+            { "flow-label 5tuple\n", FLOW_LABEL_5TUPLE },
+            { "flow-label 5TUPLE\n", FLOW_LABEL_5TUPLE },
+            { "flow-label 5tuple\nflow-label none\n", FLOW_LABEL_NONE },
+        };
+        for (size_t i = 0; i < sizeof(fl_cases) / sizeof(fl_cases[0]); i++) {
+            if(!print_fail_only) printf("TEST CASE: flow label %zu\n", i);
+            fd = fopen(conffile,"w");
+            expect((long)fd,"fopen");
+            if(!fd) return;
+            fwrite(fl_cases[i].conf,strlen(fl_cases[i].conf),1,fd);
+            fclose(fd);
+
+            config_init();
+            expect(!config_read(conffile),"Passed");
+            tcfg.wkpf_strict = 1;
+            tcfg.flow_label_mode = fl_cases[i].mode;
+            test_config_compare();
+            tcfg.flow_label_mode = FLOW_LABEL_NONE;
+            test_reset();
+        }
+    }
 
     /* Test Case - map invalid v4 addr */
     if(!print_fail_only) printf("TEST CASE: map invalid v4\n");
@@ -1207,6 +1251,7 @@ void test_config_read(void) {
         "map 192.168.5.42 2001:db8:1:4444::1\n"
         "map 192.168.6.0/24 2001:db8:1:4445::/120\n"
         "udp-cksum-mode drop\n"
+        "flow-label 3tuple\n"
         "log drop reject icmp self dyn \n"
         "offlink-mtu 1492\n"
 #if MAX_WORKERS > 0
@@ -1234,6 +1279,7 @@ void test_config_read(void) {
     tcfg.local_addr6.s6_addr32[1] = htonl(0x00010000);
     tcfg.local_addr6.s6_addr32[3] = htonl(0x00000002);
     tcfg.ipv6_offlink_mtu = 1492;
+    tcfg.flow_label_mode = FLOW_LABEL_3TUPLE;
 #if MAX_WORKERS > 0
     tcfg.workers = 7;
 #else

@@ -208,6 +208,43 @@ def ip6_frag_val(pkt):
     return res
 
 ####
+#  Flow Label Validator
+#  The flow label is a keyed hash with a random key per tayga process, so
+#  labels cannot be compared to fixed values. This validator checks that the
+#  label is set and the traffic class is intact, and records the outer label
+#  (and inner label, for ICMP errors) so tests can compare packets.
+####
+fl_outer = None
+fl_inner = None
+def fl_val(pkt):
+    global fl_outer
+    global fl_inner
+    res = test_result()
+    # layer 0 is LinuxTunInfo
+    res.check("Contains IPv6",isinstance(pkt.getlayer(1),IPv6))
+    #Bail early so we don't get derefrence errors
+    if res.has_fail:
+        return res
+    res.compare("Src",pkt[IPv6].src,str(test.public_ipv4_xlate))
+    res.compare("Dest",pkt[IPv6].dst,str(test.public_ipv6))
+    res.compare("TC",pkt[IPv6].tc,0xb8)
+    res.check("FL nonzero",pkt[IPv6].fl != 0)
+    fl_outer = pkt[IPv6].fl
+    if pkt.haslayer(IPerror6):
+        res.check("Inner FL nonzero",pkt[IPerror6].fl != 0)
+        fl_inner = pkt[IPerror6].fl
+    return res
+
+def fl_compare(name, a, b, same):
+    """Record a pass/fail comparing two flow labels (same or different)"""
+    if a is None or b is None:
+        test.tfail(name, "missing flow label")
+    elif (a == b) == same:
+        test.tpass(name)
+    else:
+        test.tfail(name, "labels "+hex(a)+" and "+hex(b)+(" differ" if same else " are equal"))
+
+####
 #  Generic IPv4 Validator
 ####
 expect_ref = None
@@ -603,6 +640,97 @@ def sec_4_1():
 
 
     test.section("IPv4 -> IPv6 (RFC 7915 4.1)")
+
+    # Flow Label (RFC 7915-bis 3.1), for each non-default mode
+    # (Flow Label 0 in the default mode is checked by all cases above)
+    for mode in ["3tuple", "5tuple"]:
+        sec_4_1_flow_label(mode)
+
+#############################################
+# IPv4 -> IPv6 Flow Label (RFC 7915-bis 3.1)
+#
+# Each case is sent twice, differing only in ports / ICMP identifier, and
+# the resulting labels compared: the 3-tuple ignores them, the 5-tuple
+# hashes them. Protocols without ports are the same in both modes. A
+# 'differ' comparison fails by chance with probability 2^-20.
+#############################################
+def sec_4_1_flow_label(mode):
+    test.tayga_conf.default()
+    test.tayga_conf.flow_label = mode
+    test.reload()
+    ports_hashed = (mode == "5tuple")
+    v4_src = str(test.public_ipv4)
+    v4_dst = str(test.public_ipv6_xlate)
+
+    def send_pair(name, pkt_a, pkt_b):
+        global fl_outer
+        global fl_inner
+        fl_outer = fl_inner = None
+        test.send_and_check(pkt_a, fl_val, name+" A")
+        a = (fl_outer, fl_inner)
+        fl_outer = fl_inner = None
+        test.send_and_check(pkt_b, fl_val, name+" B")
+        return a, (fl_outer, fl_inner)
+
+    def outer(inner):
+        """ICMPv4 port unreachable from the IPv4 host, quoting inner"""
+        return IP(dst=v4_dst,src=v4_src,tos=0xb8) / ICMP(type=3,code=3) / inner
+
+    # Unknown protocol (16), no ports: same label
+    a, b = send_pair("Unknown Protocol",
+        IP(dst=v4_dst,src=v4_src,tos=0xb8,proto=16) / Raw(randbytes(64)),
+        IP(dst=v4_dst,src=v4_src,tos=0xb8,proto=16) / Raw(randbytes(64)))
+    fl_compare("Unknown Protocol label", a[0], b[0], True)
+
+    # TCP
+    a, b = send_pair("TCP",
+        IP(dst=v4_dst,src=v4_src,tos=0xb8) / TCP(sport=1000,dport=80) / Raw(randbytes(64)),
+        IP(dst=v4_dst,src=v4_src,tos=0xb8) / TCP(sport=2000,dport=80) / Raw(randbytes(64)))
+    fl_compare("TCP label", a[0], b[0], not ports_hashed)
+
+    # UDP
+    a, b = send_pair("UDP",
+        IP(dst=v4_dst,src=v4_src,tos=0xb8) / UDP(sport=1000,dport=53) / Raw(randbytes(64)),
+        IP(dst=v4_dst,src=v4_src,tos=0xb8) / UDP(sport=2000,dport=53) / Raw(randbytes(64)))
+    fl_compare("UDP label", a[0], b[0], not ports_hashed)
+
+    # ICMP Echo
+    a, b = send_pair("ICMP Echo",
+        IP(dst=v4_dst,src=v4_src,tos=0xb8) / ICMP(type=8,code=0,id=1,seq=1),
+        IP(dst=v4_dst,src=v4_src,tos=0xb8) / ICMP(type=8,code=0,id=2,seq=1))
+    fl_compare("ICMP Echo label", a[0], b[0], not ports_hashed)
+
+    # ICMP errors: the outer label hashes the ICMP identifier field (zero for
+    # port unreachable), so it does not depend on the quoted packet. The inner
+    # label is computed from the quoted packet like any other packet.
+    in_src = v4_dst
+    in_dst = v4_src
+
+    a, b = send_pair("ICMP Error Unknown Protocol",
+        outer(IP(dst=in_dst,src=in_src,proto=16) / Raw(randbytes(64))),
+        outer(IP(dst=in_dst,src=in_src,proto=16) / Raw(randbytes(64))))
+    fl_compare("ICMP Error Unknown Protocol outer label", a[0], b[0], True)
+    fl_compare("ICMP Error Unknown Protocol inner label", a[1], b[1], True)
+
+    a, b = send_pair("ICMP Error TCP 8 byte header",
+        outer(IP(dst=in_dst,src=in_src,proto=6,len=20+20) / Raw(bytes(TCP(sport=1000,dport=80))[:8])),
+        outer(IP(dst=in_dst,src=in_src,proto=6,len=20+20) / Raw(bytes(TCP(sport=2000,dport=80))[:8])))
+    fl_compare("ICMP Error TCP 8 byte header outer label", a[0], b[0], True)
+    fl_compare("ICMP Error TCP 8 byte header inner label", a[1], b[1], not ports_hashed)
+
+    a, b = send_pair("ICMP Error TCP 20 byte header",
+        outer(IP(dst=in_dst,src=in_src) / TCP(sport=1000,dport=80)),
+        outer(IP(dst=in_dst,src=in_src) / TCP(sport=2000,dport=80)))
+    fl_compare("ICMP Error TCP 20 byte header outer label", a[0], b[0], True)
+    fl_compare("ICMP Error TCP 20 byte header inner label", a[1], b[1], not ports_hashed)
+
+    a, b = send_pair("ICMP Error UDP",
+        outer(IP(dst=in_dst,src=in_src) / UDP(sport=1000,dport=53) / Raw(randbytes(32))),
+        outer(IP(dst=in_dst,src=in_src) / UDP(sport=2000,dport=53) / Raw(randbytes(32))))
+    fl_compare("ICMP Error UDP outer label", a[0], b[0], True)
+    fl_compare("ICMP Error UDP inner label", a[1], b[1], not ports_hashed)
+
+    test.section("IPv4 -> IPv6 Flow Label "+mode+" (RFC 7915-bis 3.1)")
 #############################################
 # ICMPv4 -> ICMPv6 (RFC 7915 4.2)
 #############################################
@@ -619,6 +747,8 @@ def sec_4_2():
     # Setup config for this section
     test.tayga_conf.default()
     test.reload()
+    # Flow Label generation for ICMP (echo and errors, outer and inner
+    # headers) is tested in sec_4_1_flow_label(), called from sec_4_1()
     ####
     #  ICMP PING TYPES (Type 0 / Type 8)
     ####
@@ -2266,4 +2396,4 @@ time.sleep(1)
 
 test.cleanup()
 #Print test report (expected pass/fail count)
-test.report(292,1)
+test.report(348,1)

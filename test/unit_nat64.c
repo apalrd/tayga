@@ -66,12 +66,12 @@ struct scenario {
 static const struct scenario scenarios[] = {
     {"wkp /96, drop-zero-udp, all logging",
         COMMON "prefix 64:ff9b::/96\nwkpf-strict no\nudp-cksum-mode drop\n" LOGALL, 1500},
-    {"wkp /96, calc-zero-udp, no logging, mtu 1280",
-        COMMON "prefix 64:ff9b::/96\nwkpf-strict no\nudp-cksum-mode calc\n", 1280},
+    {"wkp /96, calc-zero-udp, no logging, mtu 1280, flow-label 5tuple",
+        COMMON "prefix 64:ff9b::/96\nwkpf-strict no\nudp-cksum-mode calc\nflow-label 5tuple\n", 1280},
     {"3fff:6464::/96, fwd-zero-udp, all logging, mtu 9000",
         COMMON "prefix 3fff:6464::/96\nipv6-addr 2001:db8:ffff::1\nudp-cksum-mode fwd\n" LOGALL, 9000},
-    {"/64 prefix, calc, offlink-mtu 1280",
-        COMMON "prefix 3fff:6464::/64\nipv6-addr 2001:db8:ffff::1\nudp-cksum-mode calc\nofflink-mtu 1280\n" LOGALL, 1500},
+    {"/64 prefix, calc, offlink-mtu 1280, flow-label 3tuple",
+        COMMON "prefix 3fff:6464::/64\nipv6-addr 2001:db8:ffff::1\nudp-cksum-mode calc\nofflink-mtu 1280\nflow-label 3tuple\n" LOGALL, 1500},
     {"/56 prefix, drop, mtu 1400",
         COMMON "prefix 3fff:6464::/56\nipv6-addr 2001:db8:ffff::1\nudp-cksum-mode drop\nofflink-mtu 1500\n", 1400},
     {"/48 prefix, fwd, all logging",
@@ -387,6 +387,9 @@ static int sv[2] = {-1, -1};
 static uint8_t outbuf[RECV_BUF_SIZE + 64];
 static int out_pkts;
 static int verbose;
+/* Copy of the start of the last IPv6 packet emitted (for directed checks) */
+static uint8_t last6[128];
+static size_t last6_len;
 
 static void check_output(const uint8_t *b, size_t len) {
     const struct tun_pi *pi = (const struct tun_pi *)b;
@@ -410,6 +413,10 @@ static void check_output(const uint8_t *b, size_t len) {
         if (n < 40) { expect(0, "output v6 shorter than header"); return; }
         expect((ip[0] >> 4) == 6, "output v6 version");
         expect(((ip[4] << 8) | ip[5]) == (int)(n - 40), "output v6 payload length == datagram");
+        if (gcfg.flow_label_mode == FLOW_LABEL_NONE)
+            expect(((ip[1] & 0xf) | ip[2] | ip[3]) == 0, "output v6 flow label zero when disabled");
+        last6_len = n < sizeof(last6) ? n : sizeof(last6);
+        memcpy(last6, ip, last6_len);
         break;
     default:
         expect(0, "output has unknown protocol");
