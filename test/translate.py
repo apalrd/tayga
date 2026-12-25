@@ -1768,14 +1768,35 @@ def sec_5_2():
 
     test.section("ICMPv6 to ICMPv4 Translation (RFC 7915 5.2)")
 
-    #############################################
-    #  ICMPv6 Errors without a mapping address (RFC 7915 5.2)
-    #  This scenario happens in 464xlat to the CLAT
-    #  if the ICMPv6 error is from an IPv6 router on path
-    #############################################
+#############################################
+#  ICMPv6 Errors without a mapping address (RFC 7915 5.2)
+#  This scenario happens in 464xlat to the CLAT
+#  if the ICMPv6 error is from an IPv6 router on path
+#  Source is selected by icmp-unmapped-src
+#  (draft-ietf-v6ops-icmpext-xlat-v6only-source, RFC 6791)
+#############################################
+def sec_5_2_unmapped(conf_value, expect_src, name):
+    global test
+    global expect_sa
+    global expect_da
+    global expect_id
+    global expect_type
+    global expect_seq
+    global expect_code
+    global expect_mtu
+    global expect_ptr
 
-    # Expected source address is tayga's own address
-    expect_sa = test.tayga_ipv4
+    # Setup config for this section
+    test.tayga_conf.default()
+    test.tayga_conf.icmp_unmapped_src = conf_value
+    test.reload()
+
+    expect_sa = expect_src
+    expect_da = test.public_ipv4
+    expect_ptr = -1
+    expect_id = -1
+    expect_seq = -1
+    expect_mtu = -1
 
     # No Route to Destination
     expect_type = 3
@@ -1849,7 +1870,7 @@ def sec_5_2():
     expect_seq = -1
     expect_mtu = -1
 
-    test.section("ICMPv6 to ICMPv4 Translation (RFC 7915 5.2) without mapping address")
+    test.section("ICMPv6 to ICMPv4 Translation (RFC 7915 5.2) without mapping address, "+name)
 #############################################
 # ICMP Inner Translation (RFC 7915 5.3)
 #############################################
@@ -2257,6 +2278,10 @@ sec_4_4()
 sec_4_5()
 sec_5_1()
 sec_5_2()
+# Section 5.2 with unmappable source address
+sec_5_2_unmapped("self", test.tayga_ipv4, "icmp-unmapped-src self")
+sec_5_2_unmapped(None, "192.0.0.8", "icmp-unmapped-src default")
+sec_5_2_unmapped("203.0.113.64", "203.0.113.64", "icmp-unmapped-src rfc6791")
 sec_5_3()
 sec_5_4()
 sec_5_5()
@@ -2266,4 +2291,4 @@ time.sleep(1)
 
 test.cleanup()
 #Print test report (expected pass/fail count)
-test.report(292,1)
+test.report(312,1)

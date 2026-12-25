@@ -80,6 +80,7 @@ void test_config_compare(void) {
     expects(gcfg.data_dir, tcfg.data_dir, 512, "data_dir");
     expects(gcfg.map_file, tcfg.map_file, 512, "map_file");
     expectl(gcfg.local_addr4.s_addr, tcfg.local_addr4.s_addr, "local_addr4");
+    expectl(gcfg.icmp_unmapped_src.s_addr, tcfg.icmp_unmapped_src.s_addr, "icmp_unmapped_src");
     expectl(gcfg.local_addr6.s6_addr32[0],tcfg.local_addr6.s6_addr32[0], "local_addr6[0]");
     expectl(gcfg.local_addr6.s6_addr32[1],tcfg.local_addr6.s6_addr32[1], "local_addr6[1]");
     expectl(gcfg.local_addr6.s6_addr32[2],tcfg.local_addr6.s6_addr32[2], "local_addr6[2]");
@@ -384,6 +385,102 @@ void test_config_read(void) {
     
     config_init();
     expect(config_read(conffile),"Failed");
+    test_reset();
+
+    /* Test Case - icmp-unmapped-src duplicate */
+    if(!print_fail_only) printf("TEST CASE: duplicate icmp-unmapped-src\n");
+    fd = fopen(conffile,"w");
+    expect((long)fd,"fopen");
+    if(!fd) return;
+    testcase = "icmp-unmapped-src 192.0.2.1\nicmp-unmapped-src self\n";
+    fwrite(testcase,strlen(testcase),1,fd);
+    fclose(fd);
+
+    config_init();
+    expect(config_read(conffile),"Failed");
+    test_reset();
+
+    /* Test Case - icmp-unmapped-src is not a v4-addr */
+    if(!print_fail_only) printf("TEST CASE: invalid icmp-unmapped-src\n");
+    fd = fopen(conffile,"w");
+    expect((long)fd,"fopen");
+    if(!fd) return;
+    testcase = "icmp-unmapped-src hello\n";
+    fwrite(testcase,strlen(testcase),1,fd);
+    fclose(fd);
+
+    config_init();
+    expect(config_read(conffile),"Failed");
+    test_reset();
+
+    /* Test Case - icmp-unmapped-src is a prefix / range */
+    if(!print_fail_only) printf("TEST CASE: icmp-unmapped-src prefix\n");
+    fd = fopen(conffile,"w");
+    expect((long)fd,"fopen");
+    if(!fd) return;
+    testcase = "icmp-unmapped-src 192.0.2.0/24\n";
+    fwrite(testcase,strlen(testcase),1,fd);
+    fclose(fd);
+
+    config_init();
+    expect(config_read(conffile),"Failed");
+    test_reset();
+
+    /* Test Case - icmp-unmapped-src is an IPv6 address */
+    if(!print_fail_only) printf("TEST CASE: icmp-unmapped-src ipv6\n");
+    fd = fopen(conffile,"w");
+    expect((long)fd,"fopen");
+    if(!fd) return;
+    testcase = "icmp-unmapped-src 2001:db8::1\n";
+    fwrite(testcase,strlen(testcase),1,fd);
+    fclose(fd);
+
+    config_init();
+    expect(config_read(conffile),"Failed");
+    test_reset();
+
+    /* Test Case - icmp-unmapped-src is the 'self' magic value */
+    if(!print_fail_only) printf("TEST CASE: icmp-unmapped-src reserved (magic value)\n");
+    fd = fopen(conffile,"w");
+    expect((long)fd,"fopen");
+    if(!fd) return;
+    testcase = "icmp-unmapped-src 255.255.255.255\n";
+    fwrite(testcase,strlen(testcase),1,fd);
+    fclose(fd);
+
+    config_init();
+    expect(config_read(conffile),"Failed");
+    test_reset();
+
+    /* Test Case - icmp-unmapped-src other reserved addresses */
+    const char *reserved[] = {"127.0.0.1", "0.0.0.1", "224.0.0.1", NULL};
+    for (int i = 0; reserved[i]; i++) {
+        char buf[64];
+        if(!print_fail_only) printf("TEST CASE: icmp-unmapped-src reserved %s\n", reserved[i]);
+        fd = fopen(conffile,"w");
+        expect((long)fd,"fopen");
+        if(!fd) return;
+        snprintf(buf, sizeof(buf), "icmp-unmapped-src %s\n", reserved[i]);
+        fwrite(buf,strlen(buf),1,fd);
+        fclose(fd);
+
+        config_init();
+        expect(config_read(conffile),"Failed");
+        test_reset();
+    }
+
+    /* Test Case - icmp-unmapped-src self (magic until validate) */
+    if(!print_fail_only) printf("TEST CASE: icmp-unmapped-src self\n");
+    fd = fopen(conffile,"w");
+    expect((long)fd,"fopen");
+    if(!fd) return;
+    testcase = "icmp-unmapped-src SELF\n";
+    fwrite(testcase,strlen(testcase),1,fd);
+    fclose(fd);
+
+    config_init();
+    expect(!config_read(conffile),"Passed");
+    expectl(gcfg.icmp_unmapped_src.s_addr, ICMP_UNMAPPED_SRC_SELF, "icmp_unmapped_src");
     test_reset();
 
     /* Test Case - ipv6-addr duplicate */
@@ -1199,6 +1296,7 @@ void test_config_read(void) {
         "tun-device nat64\n"
         "ipv4-addr 192.168.255.1\n"
         "ipv6-addr 2001:db8:1::2\n"
+        "icmp-unmapped-src 203.0.113.7\n"
         "prefix 64:ff9b::/96\n"
         "wkpf-strict yes\n"
         "dynamic-pool 192.168.255.0/24\n"
@@ -1230,6 +1328,7 @@ void test_config_read(void) {
     strcpy(tcfg.tundev,"nat64");
     strcpy(tcfg.map_file,"static.map");
     tcfg.local_addr4.s_addr = htonl(0xc0a8ff01);
+    tcfg.icmp_unmapped_src.s_addr = htonl(0xcb007107);
     tcfg.local_addr6.s6_addr32[0] = htonl(0x20010db8);
     tcfg.local_addr6.s6_addr32[1] = htonl(0x00010000);
     tcfg.local_addr6.s6_addr32[3] = htonl(0x00000002);
@@ -1519,6 +1618,83 @@ void test_config_validate() {
     expectl(getenv_case,0,"Getenv Called");
     expects(gcfg.data_dir,"/var/lib/tayga",15,"data_dir");
     test_reset();
+
+    /* icmp-unmapped-src unset -> default 192.0.0.8 */
+    if(!print_fail_only) printf("TEST CASE: icmp-unmapped-src default\n");
+    fd = fopen(conffile,"w");
+    expect((long)fd,"fopen");
+    if(!fd) return;
+    testcase = "prefix 3fff:6464::/96\n"
+        "ipv4-addr 192.168.255.1\n"
+        "tun-device nat64\n";
+    fwrite(testcase,strlen(testcase),1,fd);
+    fclose(fd);
+
+    config_init();
+    getenv_case = 1;
+    expect(!config_read(conffile),"Read Passed");
+    expectl(gcfg.icmp_unmapped_src.s_addr, 0, "icmp_unmapped_src unset");
+    expect(!config_validate(),"Validate Passed");
+    expectl(gcfg.icmp_unmapped_src.s_addr, htonl(0xc0000008), "icmp_unmapped_src");
+    test_reset();
+
+    /* icmp-unmapped-src self -> ipv4-addr */
+    if(!print_fail_only) printf("TEST CASE: icmp-unmapped-src self\n");
+    fd = fopen(conffile,"w");
+    expect((long)fd,"fopen");
+    if(!fd) return;
+    testcase = "prefix 3fff:6464::/96\n"
+        "icmp-unmapped-src self\n"
+        "ipv4-addr 192.168.255.1\n"
+        "tun-device nat64\n";
+    fwrite(testcase,strlen(testcase),1,fd);
+    fclose(fd);
+
+    config_init();
+    getenv_case = 1;
+    expect(!config_read(conffile),"Read Passed");
+    expect(!config_validate(),"Validate Passed");
+    expectl(gcfg.icmp_unmapped_src.s_addr, htonl(0xc0a8ff01), "icmp_unmapped_src");
+    test_reset();
+
+    /* icmp-unmapped-src explicit address (RFC 6791) */
+    if(!print_fail_only) printf("TEST CASE: icmp-unmapped-src address\n");
+    fd = fopen(conffile,"w");
+    expect((long)fd,"fopen");
+    if(!fd) return;
+    testcase = "prefix 3fff:6464::/96\n"
+        "ipv4-addr 192.168.255.1\n"
+        "icmp-unmapped-src 203.0.113.7\n"
+        "tun-device nat64\n";
+    fwrite(testcase,strlen(testcase),1,fd);
+    fclose(fd);
+
+    config_init();
+    getenv_case = 1;
+    expect(!config_read(conffile),"Read Passed");
+    expect(!config_validate(),"Validate Passed");
+    expectl(gcfg.icmp_unmapped_src.s_addr, htonl(0xcb007107), "icmp_unmapped_src");
+    test_reset();
+
+    /* icmp-unmapped-src link-local (warning only) */
+    if(!print_fail_only) printf("TEST CASE: icmp-unmapped-src link local\n");
+    fd = fopen(conffile,"w");
+    expect((long)fd,"fopen");
+    if(!fd) return;
+    testcase = "prefix 3fff:6464::/96\n"
+        "ipv4-addr 192.168.255.1\n"
+        "icmp-unmapped-src 169.254.0.1\n"
+        "tun-device nat64\n";
+    fwrite(testcase,strlen(testcase),1,fd);
+    fclose(fd);
+
+    config_init();
+    getenv_case = 1;
+    expect(!config_read(conffile),"Read Passed");
+    expect(!config_validate(),"Validate Passed");
+    expectl(gcfg.icmp_unmapped_src.s_addr, htonl(0xa9fe0001), "icmp_unmapped_src");
+    test_reset();
+
 }
 
 int main(void) {
