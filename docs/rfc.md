@@ -3,15 +3,52 @@
 
 TAYGA aims to be fully compliant with all relevant RFCs. The following errata / noncompliances are documented:
 
-## RFC7915
+## RFC7915 and draft-ietf-v6ops-rfc7915-bis
 
-[Reference Document](https://datatracker.ietf.org/doc/html/rfc7915)
+[Reference Document (RFC7915)](https://datatracker.ietf.org/doc/html/rfc7915)
 
-RFC7915 describes the fundamental IP/ICMP Translation Algorithm used by TAYGA. This obsoletes the previous guidance (RFC6791, RFC6145, RFC2765).
+[Reference Document (draft-ietf-v6ops-rfc7915-bis)](https://datatracker.ietf.org/doc/draft-ietf-v6ops-rfc7915-bis/)
+
+RFC7915 describes the fundamental IP/ICMP Translation Algorithm used by TAYGA. This obsoletes the previous guidance (RFC6791, RFC6145, RFC2765). draft-ietf-v6ops-rfc7915-bis (reviewed at revision -03) will obsolete RFC7915. Its requirements are nearly identical; the differences that affect TAYGA are the Flow Label and the handling of ICMPv6 errors with an unmappable source (see below).
+
+Section numbers below refer to the draft. The draft's section 3.x corresponds to RFC7915 section 4.x, and 4.x to 5.x.
+
+### Fragment Header followed by another extension header
+
+Section 4.1.1 says that if the Next Header of an IPv6 Fragment Header is an extension header (other than ESP, but including AH), the packet SHOULD be dropped and logged. TAYGA ontinues to walk extension headers after the Fragment Header.
+
+### DF bit on IPv4 fragments
+
+Section 3.1 says that if DF is set and the packet exceeds the next-hop MTU, the translator MUST send an ICMPv4 "Fragmentation Needed". TAYGA follows this only for unfragmented packets. If the IPv4 packet is already a fragment (MF set or non-zero offset), TAYGA ignores DF and fragments it again on the IPv6 side. The IPv6 Fragment Header takes an extra eight bytes that the IPv4 source does not know about, because it thinks the MTU is only 20 bytes smaller than the IPv6 MTU. For example, if the IPv6 MTU is 1492, the IPv4 source thinks the path MTU is 1472 and sends fragments with 1452 bytes of payload. Translating these needs 40 bytes of IPv6 header + 8 bytes of Fragment Header + 1452 bytes of payload = 1500 bytes.
+
+### ICMP error codes for discarded packets
+
+Sections 3.4 and 4.4 say that if the translator discards a packet, the ICMP error it sends is ICMPv4 Type 3 Code 13 (Communication Administratively Prohibited) or ICMPv6 Type 1 Code 1 (Administratively Prohibited), unless otherwise specified. TAYGA uses different codes when an address cannot be mapped:
+
+| Direction | Cause | Code sent | Code in RFC |
+|---|---|---|---|
+| IPv4 to IPv6 | Destination cannot be mapped | Type 3 Code 1 (Host Unreachable) | Type 3 Code 13 |
+| IPv4 to IPv6 | Source cannot be mapped | Type 3 Code 10 (Host Administratively Prohibited) | Type 3 Code 13 |
+| IPv6 to IPv4 | Destination cannot be mapped | Type 1 Code 0 (No Route) | Type 1 Code 1 |
+| IPv6 to IPv4 | Source cannot be mapped | Type 1 Code 5 (Source Address Failed Policy) | Type 1 Code 1 |
+
+### Sending ICMP errors
+
+There is no option to disable or rate-limit ICMP errors, ref issue #215
+
+### Protocol numbers that exist only in the other IP version
+
+Sections 3.5 and 4.5 say translators MUST forward all transport protocols, copying the protocol number. TAYGA drops IPv4 packets whose Protocol is an IPv6 extension header or ICMPv6 (0, 43, 44, 58, 60), and IPv6 packets whose Next Header is ICMPv4 (1). Translating these would put an IPv6 extension header number in an IPv4 Protocol field, or ICMPv4 in IPv6, where it does not belong. This could lead to an attacker using the translator to inject IPv6 extension headers at a point in the network where they are trusted. 
+
+### Illegal source addresses on ICMPv4 errors
+
+Section 3.1 says packets with an illegal IPv4 source (such as 0.0.0.0 or 127.0.0.1) SHOULD be silently dropped, but notes that the source of ICMPv4 errors will still be translated. TAYGA drops ICMPv4 errors with an illegal source like any other packet.
 
 ### ICMP Extensions
 
 RFC7915 implies that we should translate IPv6 addresses in ICMP extensions. TAYGA does not do this. See [Issue #20](https://github.com/apalrd/tayga/issues/20)
+
+Sections 3.2 and 4.2 also say the RFC4884 extension length MUST be adjusted when translation changes the length of the message. TAYGA instead removes RFC4884 extensions from ICMP errors in both directions, so the translated message has no extensions.
 
 ## RFC7757
 
