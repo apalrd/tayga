@@ -375,6 +375,28 @@ static int config_tun_up(int ln, int arg_count, char **args)
 	return ERROR_NONE;
 }
 
+static int config_tun_backpressure(int ln, int arg_count, char **args)
+{
+	//arg_count unused
+	(void)arg_count;
+
+	if (!strcasecmp(args[0], "true") ||
+	    !strcasecmp(args[0], "on") ||
+	    !strcasecmp(args[0], "yes") ||
+		!strcasecmp(args[0], "1")) {
+		gcfg.tun_backpressure = 1;
+	} else if (!strcasecmp(args[0], "false") ||
+			   !strcasecmp(args[0], "off") ||
+			   !strcasecmp(args[0], "no") ||
+			   !strcasecmp(args[0], "0")) {
+		gcfg.tun_backpressure = 0;
+	} else {
+		slog(LOG_CRIT, "Error: invalid value for tun-backpressure on line %d\n",ln);
+		return ERROR_REJECT;
+	}
+	return ERROR_NONE;
+}
+
 
 static int config_tun_device(int ln, int arg_count, char **args)
 {
@@ -862,6 +884,7 @@ struct {
 	{ "diffserv-4to6", 		config_diffserv_4to6, 	  1 },
 	{ "diffserv-6to4", 		config_diffserv_6to4, 	  1 },
 	{ "tun-up", 			config_tun_up, 			  1 },
+	{ "tun-backpressure", 	config_tun_backpressure,  1 },
 	{ "tun-ip", 			config_tun_ip, 			  1 },
 	{ "tun-route", 			config_tun_route, 		  1 },
 	{ "tun-device", 		config_tun_device, 		  1 },
@@ -900,6 +923,7 @@ int config_init(void)
 	INIT_LIST_HEAD(&gcfg.tun_rt4_list);
 	INIT_LIST_HEAD(&gcfg.tun_rt6_list);
 	gcfg.tun_up = 0;
+	gcfg.tun_backpressure = 0;
 	return ERROR_NONE;
 }
 

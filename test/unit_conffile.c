@@ -100,6 +100,7 @@ void test_config_compare(void) {
     expectl(gcfg.diffserv_4to6, tcfg.diffserv_4to6, "diffserv_4to6");
     expectl(gcfg.diffserv_6to4, tcfg.diffserv_6to4, "diffserv_6to4");
     expectl(gcfg.tun_up, tcfg.tun_up, "tun_up");
+    expectl(gcfg.tun_backpressure, tcfg.tun_backpressure, "tun_backpressure");
 
     /* Pointers in gcfg which are not touched by conffile.c */
     expectl(gcfg.tun_fd, 0, "tun_fd");
@@ -266,6 +267,7 @@ void test_config_init(void) {
     tcfg.wkpf_strict = 1;
     tcfg.workers = -1;
     tcfg.tun_up = 0;
+    tcfg.tun_backpressure = 0;
     tcfg.diffserv_4to6 = DIFFSERV_COPY;
     tcfg.diffserv_6to4 = DIFFSERV_COPY;
 
@@ -1157,6 +1159,32 @@ void test_config_read(void) {
     expect(config_read(conffile),"Failed");
     test_reset();
 
+    /* Test Case - tun-backpressure invalid  */
+    if(!print_fail_only) printf("TEST CASE: tun-backpressure invalid\n");
+    fd = fopen(conffile,"w");
+    expect((long)fd,"fopen");
+    if(!fd) return;
+    testcase = "tun-backpressure hello\n";
+    fwrite(testcase,strlen(testcase),1,fd);
+    fclose(fd);
+
+    config_init();
+    expect(config_read(conffile),"Failed");
+    test_reset();
+
+    /* Test Case - tun-backpressure blank  */
+    if(!print_fail_only) printf("TEST CASE: tun-backpressure blank\n");
+    fd = fopen(conffile,"w");
+    expect((long)fd,"fopen");
+    if(!fd) return;
+    testcase = "tun-backpressure\n";
+    fwrite(testcase,strlen(testcase),1,fd);
+    fclose(fd);
+
+    config_init();
+    expect(config_read(conffile),"Failed");
+    test_reset();
+
     /* Test Case - tun-ip blank */
     if(!print_fail_only) printf("TEST CASE: tun-ip blank\n");
     fd = fopen(conffile,"w");
@@ -1440,6 +1468,7 @@ void test_config_read(void) {
         "workers 7\n"
 #endif
         "tun-up yes\n"
+        "tun-backpressure yes\n"
         "tun-ip 192.168.0.0/24\n"
         "tun-ip 2001:db8:6969::/64\n"
         "tun-route 192.168.255.0/24\n"
@@ -1472,6 +1501,7 @@ void test_config_read(void) {
 #endif
     tcfg.log_opts = (LOG_OPT_DROP | LOG_OPT_ICMP | LOG_OPT_REJECT | LOG_OPT_SELF | LOG_OPT_DYN | LOG_OPT_CONFIG);
     tcfg.tun_up = 1;
+    tcfg.tun_backpressure = 1;
     tmap4[0] = "192.168.5.42/32 type 0 mask 255.255.255.255";
     tmap4[1] = "192.168.255.0/24 type 2 mask 255.255.255.0";
     tmap4[2] = "192.168.6.0/24 type 0 mask 255.255.255.0";

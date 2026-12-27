@@ -335,6 +335,7 @@ struct config {
 	int tun_fd;
 	uint16_t mtu;
 	int tun_up;
+	int tun_backpressure;
 	struct list_head tun_ip4_list;
 	struct list_head tun_ip6_list;
 	struct list_head tun_rt4_list;
